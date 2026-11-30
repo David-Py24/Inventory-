@@ -12,6 +12,8 @@ coverage/
 server.js
 server.vercel.js
 data/
+!src/data/
+!src/data/pageGuides.ts
 *.db
 *.db-wal
 *.db-shm
