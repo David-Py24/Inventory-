@@ -1,0 +1,30 @@
+22:41:08.835 npm error code ERESOLVE
+22:41:08.836 npm error ERESOLVE could not resolve
+22:41:08.838 npm error Found: esbuild@0.25.12
+22:41:08.838 npm error node_modules/esbuild
+22:41:08.838 npm error   dev esbuild@"^0.25.0" from the root project
+22:41:08.838 npm error   esbuild@"^0.25.4" from drizzle-kit@0.31.11
+22:41:08.838 npm error   node_modules/drizzle-kit
+22:41:08.838 npm error     dev drizzle-kit@"^0.31.11" from the root project
+22:41:08.838 npm error Could not resolve dependency:
+22:41:08.838 npm error peerOptional esbuild@"^0.27.0 || ^0.28.0" from vite@8.3.8
+22:41:08.838 npm error node_modules/vite
+22:41:08.839 npm error   vite@"^8.3.0" from the root project
+22:41:08.839 npm error   peer vite@"^5.2.0 || ^6 || ^7 || ^8" from @tailwindcss/vite@4.3.5
+22:41:08.839 npm error   node_modules/@tailwindcss/vite
+22:41:08.839 npm error     @tailwindcss/vite@"^4.3.3" from the root project
+22:41:08.839 npm error   1 more (@vitejs/plugin-react)
+22:41:08.839 npm error Conflicting peer dependency: esbuild@0.28.2
+22:41:08.839 npm error node_modules/tsx/node_modules/esbuild
+22:41:08.839 npm error   peerOptional esbuild@"^0.27.0 || ^0.28.0" from vite@8.3.8
+22:41:08.841 npm error   node_modules/vite
+22:41:08.841 npm error     vite@"^8.3.0" from the root project
+22:41:08.841 npm error     peer vite@"^5.2.0 || ^6 || ^7 || ^8" from @tailwindcss/vite@4.3.5
+22:41:08.841 npm error     node_modules/@tailwindcss/vite
+22:41:08.841 npm error       @tailwindcss/vite@"^4.3.3" from the root project
+22:41:08.841 npm error     1 more (@vitejs/plugin-react)
+22:41:08.842 npm error Fix the upstream dependency conflict, or retry this command with --force or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution.
+22:41:08.842 npm error For a full report see:
+22:41:08.842 npm error /vercel/.npm/_logs/2026-11-27T14_41_06_802Z-eresolve-report.txt
+22:41:08.843 npm error A complete log of this run can be found in: /vercel/.npm/_logs/2026-11-27T14_41_06_802Z-debug-0.log
+22:41:08.882 Error: [BUILD_UTILS_SPAWN_1] Command "npm install" exited with 1

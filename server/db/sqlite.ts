@@ -69,6 +69,29 @@ sqlite.exec(`
     last_updated TEXT NOT NULL DEFAULT ''
   );
 
+  CREATE TABLE IF NOT EXISTS inventory_movements (
+    id TEXT PRIMARY KEY,
+    inventory_item_id TEXT NOT NULL,
+    type TEXT NOT NULL,
+    quantity_delta REAL NOT NULL,
+    unit_cost REAL NOT NULL DEFAULT 0,
+    reference TEXT,
+    reason TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS purchase_receipts (
+    id TEXT PRIMARY KEY,
+    receipt_number TEXT NOT NULL,
+    supplier TEXT NOT NULL,
+    inventory_item_id TEXT NOT NULL,
+    item_name TEXT NOT NULL,
+    quantity REAL NOT NULL,
+    unit_cost REAL NOT NULL,
+    received_at TEXT NOT NULL,
+    notes TEXT
+  );
+
   CREATE TABLE IF NOT EXISTS sales (
     id TEXT PRIMARY KEY,
     order_number TEXT NOT NULL,

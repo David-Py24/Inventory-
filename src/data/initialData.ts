@@ -3,6 +3,7 @@ import {
   GoalItem,
   InventoryItem,
   MonthlyCashFlow,
+  RbacRolePermissions,
   SaleRecord,
   SinkingFund,
   SpendingCategory,
@@ -85,6 +86,30 @@ export const INITIAL_TRANSACTIONS: TransactionRecord[] = [];
 export const INITIAL_ACCOUNTS: AccountRecord[] = [];
 
 export const INITIAL_INVENTORY: InventoryItem[] = [];
+
+export const DEFAULT_RBAC_PERMISSIONS: RbacRolePermissions = {
+  Admin: {
+    manageAccounts: true,
+    manageSettings: true,
+    viewReports: true,
+    manageInventory: true,
+    operatePos: true,
+  },
+  Manager: {
+    manageAccounts: false,
+    manageSettings: true,
+    viewReports: true,
+    manageInventory: true,
+    operatePos: true,
+  },
+  Staff: {
+    manageAccounts: false,
+    manageSettings: false,
+    viewReports: false,
+    manageInventory: true,
+    operatePos: true,
+  },
+};
 
 export const INITIAL_USERS: UserAccount[] = [
   {

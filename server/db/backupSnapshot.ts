@@ -12,6 +12,14 @@ export function readWorkspaceSnapshot(): { snapshot: WorkspaceSnapshot; counts: 
   return { snapshot, counts };
 }
 
+export function readPersistentWorkspacePayload(): Record<string, unknown> {
+  return {
+    ...readWorkspaceSnapshot().snapshot,
+    inventoryMovements: sqlite.prepare('SELECT * FROM inventory_movements').all(),
+    purchaseReceipts: sqlite.prepare('SELECT * FROM purchase_receipts').all(),
+  };
+}
+
 const DELETE_ORDER: (keyof typeof BACKUP_TABLES)[] = [
   'sales',
   'utangTransactions',
@@ -47,10 +55,16 @@ export function restoreWorkspaceSnapshot(value: unknown): void {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error('Persisted workspace state is invalid.');
   }
+  const payload = value as Record<string, unknown>;
   const snapshot = value as Partial<WorkspaceSnapshot>;
   for (const key of Object.keys(BACKUP_TABLES) as (keyof typeof BACKUP_TABLES)[]) {
     if (!Array.isArray(snapshot[key])) {
       throw new Error(`Persisted workspace state is missing table ${key}.`);
+    }
+  }
+  for (const key of ['inventoryMovements', 'purchaseReceipts'] as const) {
+    if (payload[key] !== undefined && (!Array.isArray(payload[key]) || (payload[key] as unknown[]).some((row) => !row || typeof row !== 'object' || Array.isArray(row)))) {
+      throw new Error(`Persisted workspace state contains invalid rows in ${key}.`);
     }
   }
 
@@ -76,6 +90,17 @@ export function restoreWorkspaceSnapshot(value: unknown): void {
         sqlite
           .prepare(`INSERT INTO ${table} (${columns.join(', ')}) VALUES (${placeholders})`)
           .run(...values);
+      }
+    }
+    for (const [key, table] of [['inventoryMovements', 'inventory_movements'], ['purchaseReceipts', 'purchase_receipts']] as const) {
+      if (!Array.isArray(payload[key])) continue;
+      sqlite.exec(`DELETE FROM ${table}`);
+      const rows = payload[key] as Array<Record<string, unknown>>;
+      const columnsAvailable = new Set((sqlite.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((column) => column.name));
+      for (const row of rows) {
+        const columns = Object.keys(row).filter((column) => columnsAvailable.has(column));
+        if (!columns.length) continue;
+        sqlite.prepare(`INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`).run(...columns.map((column) => row[column] ?? null));
       }
     }
   });

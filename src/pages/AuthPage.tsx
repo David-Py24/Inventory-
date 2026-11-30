@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Cloud, Eye, EyeOff, HardDrive, KeyRound, Mail, ShieldCheck, UserPlus } from 'lucide-react';
 import { UserRole } from '../types';
-import { isHostedRuntime, type AuthMode } from '../api/client';
+import { isWebRuntime, type AuthMode } from '../api/client';
 
 interface AuthPageProps {
   storeName: string;
@@ -36,7 +36,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   onSignUp,
 }) => {
   const [mode, setMode] = useState<'login' | 'signup'>('login');
-  const [authMode, setAuthMode] = useState<AuthMode>(isHostedRuntime ? 'online' : initialAuthMode);
+  const [authMode, setAuthMode] = useState<AuthMode>(isWebRuntime ? 'online' : initialAuthMode);
   const [syncFromCloud, setSyncFromCloud] = useState(false);
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
@@ -50,7 +50,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    if (!isHostedRuntime && !isOnline && authMode === 'online') {
+    if (!isWebRuntime && !isOnline && authMode === 'online') {
       setAuthMode('offline');
       setSyncFromCloud(false);
       setError(null);
@@ -210,7 +210,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   <UserPlus className="h-4 w-4" />
                 </button>
 
-                {mode === 'login' && !isHostedRuntime && (
+                {mode === 'login' && !isWebRuntime && (
                   <button
                     type="button"
                     onClick={fillAdminDemo}
@@ -233,12 +233,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 </span>
               </div>
 
-              {/* Desktop can work offline; hosted web builds always use Supabase. */}
+              {/* Electron desktop can work offline; browser sessions use the online service. */}
               <div className="mt-4">
-                {isHostedRuntime ? (
+                {isWebRuntime ? (
                   <div className="border border-[#2D3227] bg-[#1D2019] px-3 py-2 text-[11px] text-[#B8B6AC]">
                     <span className="inline-flex items-center gap-2">
-                      <Cloud className="h-3 w-3" /> Hosted workspace · Supabase
+                      <Cloud className="h-3 w-3" /> Web workspace · Online
                     </span>
                   </div>
                 ) : (
@@ -286,8 +286,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 </div>
                 )}
                 <p className="mt-1.5 text-[11px] text-[#7E8276]">
-                  {isHostedRuntime
-                    ? 'Accounts and workspace data are stored in the hosted database.'
+                  {isWebRuntime
+                    ? 'Sign-in and workspace requests use the online service.'
                     : authMode === 'offline'
                     ? 'Uses local SQLite on this device. Works without internet.'
                     : 'Verifies with Supabase PostgreSQL and supports cloud restore.'}
@@ -298,7 +298,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   </p>
                 )}
 
-                {authMode === 'online' && mode === 'login' && !isHostedRuntime && (
+                {authMode === 'online' && mode === 'login' && !isWebRuntime && (
                   <label className="mt-2 flex items-center gap-2 text-[11.5px] text-[#B8B6AC] cursor-pointer select-none">
                     <input
                       type="checkbox"
@@ -418,9 +418,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                       <label htmlFor="auth-role" className="sr-only">
                         Role
                       </label>
-                      {isHostedRuntime ? (
+                      {isWebRuntime ? (
                         <p className="border-b border-[#34392E] py-2 text-[11px] text-[#8E9285]">
-                          Use the configured workspace owner email for the first administrator account; other registrations are staff.
+                          New web accounts are registered in the online workspace.
                         </p>
                       ) : (
                         <select
@@ -494,7 +494,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         <div className="flex flex-wrap items-center gap-5">
           <span>{storeName}</span>
           <span>Account Access</span>
-                  <span>{isHostedRuntime ? 'Hosted Workspace' : 'Local Workspace'}</span>
+                  <span>{isWebRuntime ? 'Web Workspace' : 'Local Workspace'}</span>
           {onOpenLanding && (
             <button
               type="button"

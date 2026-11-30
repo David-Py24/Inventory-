@@ -10,6 +10,44 @@ Last reviewed: 2026-11-25
 
 # Inventory Documentation & Progress Log
 
+## 2026-11-29 — Improve the Add Sale form layout
+
+- The Add/Edit Sale dialog now stays within the viewport and scrolls its form internally. The wider layout groups order details and items, shows added lines with their amounts, keeps inventory deduction visible for linked cart items, and previews the total across all order lines.
+- Verification: not run.
+
+## 2026-11-29 — Support QR camera scanning across browser engines
+
+- The shared QR scanner now falls back to the bundled `jsqr` decoder when the browser does not provide a working `BarcodeDetector`. Automatic camera scanning and frame capture use the same fallback, so Sales, Inventory, and POS can scan QR codes in browser engines that lack native decoding.
+- Verification: not run.
+
+## 2026-11-29 — Add multi-item sales and supplier restocking
+
+- Sales can now be recorded as one order with multiple item lines. The API validates stock for the whole order and commits line records, stock deductions, and any credit balance update together. Voiding a grouped order restores its linked inventory lines.
+- Inventory now offers a low-stock restock list. Receiving a supplier restock records a shared receipt number and supplier across its products while updating quantities and unit costs.
+- Hosted workspace persistence carries stock movement and purchase receipt rows alongside the existing workspace snapshot.
+- Verification: `npm run lint` passed. No live hosted workflow or visual check was run.
+
+## 2026-11-28 — Add a localhost hosted-workspace test server
+
+- Added `npm run dev:web-test` to serve the browser UI and the same hosted-mode Express API on `http://localhost:8082` by default. It uses a per-test-workspace SQLite projection in the OS temp folder and requires the workspace ID to start with `local-test-`.
+- Added `.env.hosted-test.example` and `npm run db:migrate:web-test`. Copy the example to the ignored `.env.hosted-test`, fill it only with a dedicated Supabase test project URL and fresh test secrets, then apply migrations to that configured test project before starting the server.
+- The migration and server commands now reject leftover example placeholders and malformed/non-PostgreSQL database URLs before connecting.
+- The desktop preview can use `http://localhost:8082` plus the test `CLOUD_BACKUP_TOKEN` to exercise cloud backup and both reviewed import directions. The usual `npm run dev` remains the desktop/local API flow. No test database credentials were present, so no migration or live transfer was run.
+- Verification: `npm run lint`, Vercel API bundle, desktop server bundle to a temporary output, `git diff --check`, and script syntax/type checks passed.
+
+## 2026-11-28 — Detect desktop and browser platforms at runtime
+
+- Electron now exposes a single `desktop` platform marker through a context-isolated preload bridge. The frontend treats Electron as desktop and every normal browser as web, without relying on the Vite build mode to decide which login options to show.
+- Desktop keeps the Offline/Online selector. Browser builds force Online mode and hide the selector, demo login, and desktop-only cloud import tools. This also applies when a browser opens the local preview server. A successful hosted-to-desktop import refreshes the desktop app so merged records appear.
+- Verification: `npm run lint`, Vercel and desktop Vite builds to temporary output directories, and Node syntax checks for the Electron main/preload scripts passed. No packaged installer or browser visual check was run.
+
+## 2026-11-28 — Add reviewed desktop and hosted workspace imports
+
+- Added additive merge previews and explicit confirmation flows in desktop Settings for importing the local SQLite workspace into the hosted Vercel workspace or importing hosted workspace records onto the current desktop. No continuous/background sync is enabled.
+- Merge preserves all destination records, skips matching records, reports duplicate user identities and changed same-ID rows as conflicts, and aborts the entire import if any conflict or invalid row is found. Destination workspace settings remain authoritative. Hosted merges take the workspace advisory lock and save a pre-merge append-only snapshot before updating active hosted state.
+- Hosted login now checks the normalized cloud account first and brings that account into the active web workspace without running the older full relational restore, which could replace the workspace projection. Desktop APIs provide a matching safe merge endpoint for hosted-to-desktop imports.
+- Verification: `npm run lint`, `npm run build:vercel-api`, and `git diff --check` passed. No live Vercel or desktop transfer was run. These changes are local and need a Preview deployment before the new merge controls are available online.
+
 ## 2026-11-28 — Serve the hosted workspace API from Vercel
 
 - The Vercel API service now mounts the app's auth, users, workspace, utang, and backup routes. The hosted frontend build forces Online mode and removes local demo credentials so browser requests use the hosted API.

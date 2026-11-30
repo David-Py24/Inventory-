@@ -7,6 +7,7 @@ coverage/
 *.log
 .env*
 !.env.example
+!.env.hosted-test.example
 .aistudio/
 server.js
 server.vercel.js
@@ -14,3 +15,5 @@ data/
 *.db
 *.db-wal
 *.db-shm
+functions/node_modules/
+functions/lib/

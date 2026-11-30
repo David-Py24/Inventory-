@@ -1,10 +1,37 @@
 import React, { useMemo, useState } from 'react';
-import { LogOut, Pencil, Plus, Search, ShieldCheck, Trash2, X } from 'lucide-react';
-import { UserAccount, UserRole, UserStatus } from '../types';
+import {
+  Check,
+  Globe,
+  Lock,
+  LogOut,
+  Minus,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Search,
+  ShieldCheck,
+  Trash2,
+  UserCog,
+  X,
+} from 'lucide-react';
+import {
+  RbacPermissionKey,
+  RbacRolePermissions,
+  UserAccount,
+  UserRole,
+  UserStatus,
+} from '../types';
+import { DEFAULT_RBAC_PERMISSIONS } from '../data/initialData';
+import { PageGuideButton } from '../components/PageGuideButton';
+import { HeaderMoreMenu } from '../components/HeaderMoreMenu';
 
 interface AccountsPageProps {
   users: UserAccount[];
   currentUser: UserAccount;
+  rbacEnabled?: boolean;
+  rbacPermissions?: RbacRolePermissions;
+  onToggleRbac?: (enabled: boolean) => void;
+  onUpdateRbacPermissions?: (next: RbacRolePermissions) => void;
   onAddUser: (user: Omit<UserAccount, 'id' | 'createdAt' | 'lastActive'>) => void;
   onUpdateUser: (user: UserAccount) => void;
   onDeleteUser: (id: string) => void;
@@ -12,17 +39,89 @@ interface AccountsPageProps {
   onLogout: () => void;
 }
 
+type AccountsTab = 'accounts' | 'rbac';
+
 const ROLES: UserRole[] = ['Admin', 'Manager', 'Staff'];
+
+const PERMISSION_DEFINITIONS: {
+  key: RbacPermissionKey;
+  label: string;
+  shortLabel: string;
+  description: string;
+}[] = [
+  {
+    key: 'manageAccounts',
+    label: 'Accounts & Team Permissions',
+    shortLabel: 'Accounts',
+    description: 'Manage team members, suspend accounts, and adjust access rules.',
+  },
+  {
+    key: 'manageSettings',
+    label: 'Workspace Settings & Ledger Reset',
+    shortLabel: 'Settings',
+    description: 'Update currency, store defaults, backups, and reset ledger records.',
+  },
+  {
+    key: 'viewReports',
+    label: 'Financial Reports & Exports',
+    shortLabel: 'Reports',
+    description: 'Access cash flow statements, net worth summaries, and spreadsheet exports.',
+  },
+  {
+    key: 'manageInventory',
+    label: 'Inventory & Stock Control',
+    shortLabel: 'Inventory',
+    description: 'Add products, adjust stock counts, and run inventory QR lookups.',
+  },
+  {
+    key: 'operatePos',
+    label: 'Sales & Checkout Register',
+    shortLabel: 'Sales & Register',
+    description: 'Ring up customer orders, inspect receipts, and scan checkout QR codes.',
+  },
+];
+
+function getEffectiveAccessSummary(
+  role: UserRole,
+  status: UserStatus,
+  rbacEnabled: boolean,
+  permissions: RbacRolePermissions
+): { count: number; total: number; summaryText: string } {
+  const total = PERMISSION_DEFINITIONS.length;
+  if (status === 'Suspended') {
+    return { count: 0, total, summaryText: 'Suspended — sign-in disabled' };
+  }
+  if (!rbacEnabled) {
+    return { count: total, total, summaryText: 'Full access (open workspace)' };
+  }
+  const enabled = PERMISSION_DEFINITIONS.filter((p) => permissions[role][p.key]);
+  if (enabled.length === total) {
+    return { count: total, total, summaryText: 'All workspace areas' };
+  }
+  if (enabled.length === 0) {
+    return { count: 0, total, summaryText: 'Overview & Profile only' };
+  }
+  return {
+    count: enabled.length,
+    total,
+    summaryText: enabled.map((p) => p.shortLabel).join(', '),
+  };
+}
 
 export const AccountsPage: React.FC<AccountsPageProps> = ({
   users,
   currentUser,
+  rbacEnabled = true,
+  rbacPermissions = DEFAULT_RBAC_PERMISSIONS,
+  onToggleRbac,
+  onUpdateRbacPermissions,
   onAddUser,
   onUpdateUser,
   onDeleteUser,
   onOpenProfile,
   onLogout,
 }) => {
+  const [activeTab, setActiveTab] = useState<AccountsTab>('accounts');
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<'All' | UserRole>('All');
   const [modalOpen, setModalOpen] = useState(false);
@@ -79,6 +178,46 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
     setModalOpen(true);
   };
 
+  const canManageTeamRbac =
+    !rbacEnabled ||
+    currentUser.role === 'Admin' ||
+    Boolean(rbacPermissions[currentUser.role]?.manageAccounts);
+
+  const isCustomMatrixDirty = useMemo(
+    () => JSON.stringify(rbacPermissions) !== JSON.stringify(DEFAULT_RBAC_PERMISSIONS),
+    [rbacPermissions]
+  );
+
+  const roleCounts = useMemo(() => {
+    const map: Record<UserRole, { total: number; active: number }> = {
+      Admin: { total: 0, active: 0 },
+      Manager: { total: 0, active: 0 },
+      Staff: { total: 0, active: 0 },
+    };
+    users.forEach((u) => {
+      map[u.role].total += 1;
+      if (u.status === 'Active') map[u.role].active += 1;
+    });
+    return map;
+  }, [users]);
+
+  const handleTogglePermission = (role: UserRole, key: RbacPermissionKey) => {
+    if (!onUpdateRbacPermissions || !canManageTeamRbac) return;
+    if (role === 'Admin' && key === 'manageAccounts') return;
+    onUpdateRbacPermissions({
+      ...rbacPermissions,
+      [role]: {
+        ...rbacPermissions[role],
+        [key]: !rbacPermissions[role][key],
+      },
+    });
+  };
+
+  const handleResetMatrix = () => {
+    if (!onUpdateRbacPermissions || !canManageTeamRbac) return;
+    onUpdateRbacPermissions(DEFAULT_RBAC_PERMISSIONS);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !email.trim()) return;
@@ -118,11 +257,34 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
     <div className="space-y-4 sm:space-y-5">
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <h1 className="font-serif text-[24px] sm:text-[26px] font-semibold tracking-tight text-[#23281E]">
-          User & Admin Accounts
-        </h1>
-
         <div className="flex items-center gap-2.5">
+          <h1 className="font-serif text-[24px] sm:text-[26px] font-semibold tracking-tight text-[#23281E]">
+            User & Admin Accounts
+          </h1>
+          <PageGuideButton pageId="accounts" />
+        </div>
+
+        <div className="flex items-center gap-2">
+          <HeaderMoreMenu
+            ariaLabel="Account session actions"
+            items={[
+              {
+                id: 'edit-profile',
+                label: 'Edit My Profile',
+                icon: <UserCog className="h-3.5 w-3.5 text-[#9B7849]" />,
+                onClick: onOpenProfile,
+              },
+              {
+                id: 'logout',
+                label: 'Log Out',
+                icon: <LogOut className="h-3.5 w-3.5 text-[#9B3B2B]" />,
+                onClick: onLogout,
+                dividerBefore: true,
+                tone: 'danger',
+              },
+            ]}
+          />
+
           <button
             type="button"
             onClick={openAddModal}
@@ -131,19 +293,50 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
             <Plus className="h-3.5 w-3.5" />
             <span>Add Account</span>
           </button>
-
-          <button
-            type="button"
-            onClick={onLogout}
-            className="inline-flex items-center gap-2 rounded-lg border border-[#E5C9C5] bg-[#FDF7F6] px-3.5 py-2 text-[12.5px] font-medium text-[#9B3B2B] hover:bg-[#F9EAE8] transition-colors whitespace-nowrap shrink-0"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            <span>Log Out</span>
-          </button>
         </div>
       </div>
 
-      {/* KPI Row (2x2 on mobile, 4-up on desktop) */}
+      {/* Sub-page Tabs */}
+      <nav
+        aria-label="Accounts sub-pages"
+        className="inline-flex items-center gap-1 rounded-lg bg-[#EAE4D7] p-1"
+      >
+        <button
+          type="button"
+          onClick={() => setActiveTab('accounts')}
+          className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            activeTab === 'accounts'
+              ? 'bg-[#FCFBF8] text-[#23281E] shadow-xs'
+              : 'text-[#6E7166] hover:text-[#23281E]'
+          }`}
+        >
+          <span>Accounts Directory</span>
+          <span className="text-[11px] text-[#7D8075] tabular-nums">({summary.total})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('rbac')}
+          className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            activeTab === 'rbac'
+              ? 'bg-[#FCFBF8] text-[#23281E] shadow-xs'
+              : 'text-[#6E7166] hover:text-[#23281E]'
+          }`}
+        >
+          <span>Team Permissions</span>
+          <span
+            className={`text-[11px] font-semibold ${
+              rbacEnabled ? 'text-[#2E5A36]' : 'text-[#8C6D43]'
+            }`}
+          >
+            · {rbacEnabled ? 'On' : 'Off'}
+          </span>
+        </button>
+      </nav>
+
+      {activeTab === 'accounts' && (
+        <>
+          {/* KPI Row (2x2 on mobile, 4-up on desktop) */}
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <div className="rounded-xl border border-[#E6E0D3] bg-[#FCFBF8] p-4 sm:p-5">
           <div className="text-[11px] sm:text-[11.5px] font-semibold tracking-wide text-[#6E7166]">
@@ -456,6 +649,290 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
           </table>
         </div>
       </div>
+        </>
+      )}
+
+      {activeTab === 'rbac' && (
+        <div className="space-y-4 sm:space-y-5">
+          {onToggleRbac && (
+            <section
+              aria-label="Team Access and Permissions Control"
+              className="rounded-xl border border-[#E6E0D3] bg-[#FCFBF8] p-4 sm:p-5 space-y-4"
+            >
+              <div className="flex items-start justify-between gap-4 border-b border-[#EFEAE0] pb-3.5">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#E6E0D3] bg-[#F8F5EE] text-[#2C3327]">
+                    {rbacEnabled ? (
+                      <Lock className="h-4 w-4" />
+                    ) : (
+                      <Globe className="h-4 w-4" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-[14.5px] font-semibold text-[#23281E]">
+                        Team Privacy &amp; Access Mode
+                      </h2>
+                      <span
+                        className={`text-[12px] font-medium ${
+                          rbacEnabled ? 'text-[#2E5A36]' : 'text-[#8C6D43]'
+                        }`}
+                      >
+                        · {rbacEnabled ? 'On (Role Permissions Active)' : 'Off (Open Team Workspace)'}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[12.5px] text-[#6E7166]">
+                      Choose whether each team role follows custom access rules below, or give every team member full access.
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={rbacEnabled}
+                  aria-label={
+                    rbacEnabled ? 'Turn off team role permissions' : 'Enable team role permissions'
+                  }
+                  disabled={!canManageTeamRbac}
+                  onClick={() => onToggleRbac(!rbacEnabled)}
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B89260] disabled:cursor-not-allowed disabled:opacity-45 ${
+                    rbacEnabled
+                      ? 'border-[#2C3327] bg-[#2C3327]'
+                      : 'border-[#D5CFC2] bg-[#E8E2D4]'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
+                      rbacEnabled ? 'translate-x-5.5 bg-[#FCFBF8]' : 'translate-x-1 bg-[#6E7166]'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <button
+                  type="button"
+                  disabled={!canManageTeamRbac}
+                  onClick={() => onToggleRbac(true)}
+                  className={`flex items-start justify-between gap-3 rounded-xl border p-3.5 text-left transition-colors disabled:cursor-not-allowed cursor-pointer ${
+                    rbacEnabled
+                      ? 'border-[#2C3327] bg-[#F8F5EE]'
+                      : 'border-[#E6E0D3] bg-[#FCFBF8] hover:bg-[#F8F5EE] opacity-80'
+                  }`}
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    <Lock
+                      className={`mt-0.5 h-4 w-4 shrink-0 ${
+                        rbacEnabled ? 'text-[#2C3327]' : 'text-[#85877C]'
+                      }`}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-semibold text-[#23281E]">
+                        Enforce Role Permissions
+                      </div>
+                      <p className="mt-0.5 text-[11.5px] leading-relaxed text-[#6E7166]">
+                        Apply the access rules below across navigation, Reports, Settings, Inventory, and Sales.
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    aria-hidden="true"
+                    className={`mt-1 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+                      rbacEnabled ? 'border-[#2C3327]' : 'border-[#C8C2B4]'
+                    }`}
+                  >
+                    {rbacEnabled && <span className="h-2 w-2 rounded-full bg-[#2C3327]" />}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!canManageTeamRbac}
+                  onClick={() => onToggleRbac(false)}
+                  className={`flex items-start justify-between gap-3 rounded-xl border p-3.5 text-left transition-colors disabled:cursor-not-allowed cursor-pointer ${
+                    !rbacEnabled
+                      ? 'border-[#2C3327] bg-[#F8F5EE]'
+                      : 'border-[#E6E0D3] bg-[#FCFBF8] hover:bg-[#F8F5EE] opacity-80'
+                  }`}
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    <Globe
+                      className={`mt-0.5 h-4 w-4 shrink-0 ${
+                        !rbacEnabled ? 'text-[#2C3327]' : 'text-[#85877C]'
+                      }`}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-semibold text-[#23281E]">
+                        Open Team Workspace
+                      </div>
+                      <p className="mt-0.5 text-[11.5px] leading-relaxed text-[#6E7166]">
+                        Allow every active team member full access across all areas of the store workspace.
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    aria-hidden="true"
+                    className={`mt-1 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+                      !rbacEnabled ? 'border-[#2C3327]' : 'border-[#C8C2B4]'
+                    }`}
+                  >
+                    {!rbacEnabled && <span className="h-2 w-2 rounded-full bg-[#2C3327]" />}
+                  </span>
+                </button>
+              </div>
+            </section>
+          )}
+
+          <section className="rounded-xl border border-[#E6E0D3] bg-[#FCFBF8] overflow-hidden">
+            <div className="flex flex-col gap-3 border-b border-[#EFEAE0] p-4 sm:p-5 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="text-[15px] font-semibold text-[#23281E]">
+                  Customize Role Permissions
+                </h2>
+                <p className="mt-0.5 text-[12.5px] text-[#6E7166]">
+                  Choose which areas of the workspace each role can open and edit.
+                </p>
+              </div>
+
+              {canManageTeamRbac && onUpdateRbacPermissions && (
+                <button
+                  type="button"
+                  disabled={!isCustomMatrixDirty}
+                  onClick={handleResetMatrix}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#DDD6C7] bg-[#F8F5EE] px-3 py-1.5 text-[12px] font-medium text-[#2C3327] hover:bg-[#EFE9DC] disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Reset Defaults</span>
+                </button>
+              )}
+            </div>
+
+            {!rbacEnabled && (
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-[#EFEAE0] bg-[#F8F5EE] px-4 sm:px-5 py-3 text-[12px] text-[#5C6055]">
+                <span>
+                  <strong className="text-[#23281E]">Permissions paused:</strong> Open Team
+                  Workspace is turned on, so all active roles currently have full access. Your saved rules below are preserved.
+                </span>
+                {canManageTeamRbac && onToggleRbac && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleRbac(true)}
+                    className="self-start sm:self-auto font-medium text-[#2E5A36] hover:underline underline-offset-4 whitespace-nowrap cursor-pointer"
+                  >
+                    Turn Permissions Back On →
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left">
+                <thead>
+                  <tr className="border-b border-[#E6E0D3] bg-[#F8F5EE] text-[11.5px] font-semibold text-[#5C6055]">
+                    <th className="py-3 pl-5 pr-4">Workspace Capability</th>
+                    {ROLES.map((r) => {
+                      const count = PERMISSION_DEFINITIONS.filter(
+                        (p) => rbacPermissions[r][p.key]
+                      ).length;
+                      return (
+                        <th key={r} className="py-3 px-4 text-center whitespace-nowrap">
+                          <div className="text-[#23281E]">{r}</div>
+                          <div className="text-[10.5px] font-normal text-[#7D8075] tabular-nums">
+                            {rbacEnabled ? `${count}/5 enabled` : '5/5 (Open)'}
+                          </div>
+                        </th>
+                      );
+                    })}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EFEAE0] text-[13px]">
+                  {PERMISSION_DEFINITIONS.map((perm) => (
+                    <tr key={perm.key} className="hover:bg-[#F8F5EE]/60 transition-colors">
+                      <td className="py-3.5 pl-5 pr-4">
+                        <div className="font-medium text-[#23281E]">{perm.label}</div>
+                        <div className="mt-0.5 text-[11.5px] text-[#6E7166]">
+                          {perm.description}
+                        </div>
+                      </td>
+
+                      {ROLES.map((r) => {
+                        const granted = rbacPermissions[r][perm.key];
+                        const isCoreLock = r === 'Admin' && perm.key === 'manageAccounts';
+                        const disabled = !canManageTeamRbac || isCoreLock;
+                        return (
+                          <td key={r} className="py-3.5 px-4 text-center">
+                            <button
+                              type="button"
+                              disabled={disabled}
+                              onClick={() => handleTogglePermission(r, perm.key)}
+                              aria-pressed={granted}
+                              aria-label={`${r}: ${perm.label} ${granted ? 'enabled' : 'disabled'}`}
+                              title={
+                                isCoreLock
+                                  ? 'Required so an Admin can always manage team permissions'
+                                  : canManageTeamRbac
+                                    ? `Toggle ${perm.shortLabel} for ${r}`
+                                    : 'Requires Team Permissions access'
+                              }
+                              className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
+                                !rbacEnabled ? 'opacity-55' : ''
+                              } ${
+                                granted
+                                  ? 'border-[#2C3327] bg-[#2C3327] text-[#FCFBF8]'
+                                  : 'border-[#DDD6C7] bg-[#F8F5EE] text-[#85877C] hover:border-[#B89260]'
+                              } ${disabled ? 'cursor-default opacity-75' : 'cursor-pointer'}`}
+                            >
+                              {granted ? (
+                                <Check className="h-4 w-4" />
+                              ) : (
+                                <Minus className="h-4 w-4" />
+                              )}
+                            </button>
+                            {isCoreLock && (
+                              <div className="mt-1 text-[10px] text-[#7D8075]">Core</div>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {ROLES.map((r) => {
+              const info = roleCounts[r];
+              const access = getEffectiveAccessSummary(r, 'Active', rbacEnabled, rbacPermissions);
+              return (
+                <div
+                  key={r}
+                  className="rounded-xl border border-[#E6E0D3] bg-[#FCFBF8] p-4"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[14px] font-semibold text-[#23281E]">{r}</span>
+                    <span className="text-[12px] font-medium text-[#8C6D43] tabular-nums">
+                      {info.total} {info.total === 1 ? 'account' : 'accounts'}
+                    </span>
+                  </div>
+                  <div className="mt-1 text-[12px] text-[#6E7166] tabular-nums">
+                    {info.active} active
+                  </div>
+                  <div className="mt-2.5 border-t border-[#EFEAE0] pt-2.5 text-[11.5px] text-[#5C6055]">
+                    Effective:{' '}
+                    <strong className="text-[#23281E]">
+                      {access.count}/{access.total}
+                    </strong>{' '}
+                    · {access.summaryText}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Add / Edit User Modal */}
       {modalOpen && (

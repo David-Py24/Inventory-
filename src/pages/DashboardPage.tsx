@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Calendar, ChevronDown, Plus, Search, X } from 'lucide-react';
+import { PageGuideButton } from '../components/PageGuideButton';
 import {
   AccountRecord,
   GoalItem,
@@ -133,9 +134,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   return (
     <div className="space-y-4 sm:space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <h1 className="font-serif text-[24px] sm:text-[26px] font-semibold tracking-tight text-[#23281E]">
-          {viewMode === 'overview' ? 'Overview' : 'Safe to Spend'}
-        </h1>
+        <div className="flex items-center gap-2.5">
+          <h1 className="font-serif text-[24px] sm:text-[26px] font-semibold tracking-tight text-[#23281E]">
+            {viewMode === 'overview' ? 'Overview' : 'Safe to Spend'}
+          </h1>
+          <PageGuideButton pageId="dashboard" />
+        </div>
 
         <div className="flex items-center justify-between sm:justify-end gap-2.5">
           <div

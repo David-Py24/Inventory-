@@ -69,6 +69,11 @@ function formatInventoryRow(row: Record<string, unknown>) {
   };
 }
 
+function recordInventoryMovement(itemId: string, type: string, delta: number, reason = '', reference?: string, unitCost = 0): void {
+  sqlite.prepare('INSERT INTO inventory_movements (id, inventory_item_id, type, quantity_delta, unit_cost, reference, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(newId(), itemId, type, delta, unitCost, reference ?? null, reason, new Date().toISOString());
+}
+
 function formatSaleRow(row: Record<string, unknown>) {
   const storedStatus = String(row.status ?? 'COMPLETED');
   const statusLabels: Record<string, string> = {
@@ -285,6 +290,8 @@ workspaceRouter.patch('/inventory/:id', requireAuth, (req, res, next) => {
     for (const key of ['unitCost', 'unitPrice'] as const) {
       if (b[key] !== undefined && !isValidMoney(b[key])) throw new HttpError(400, `${key} must be non-negative and use cents`);
     }
+    const quantityDelta = b.quantity !== undefined ? Number(b.quantity) - Number(existing.quantity) : 0;
+    withSqliteTransaction(() => {
     sqlite
       .prepare(
         `UPDATE inventory_items
@@ -310,6 +317,8 @@ workspaceRouter.patch('/inventory/:id', requireAuth, (req, res, next) => {
         formatToday(),
         id
       );
+    if (quantityDelta !== 0) recordInventoryMovement(id, 'ADJUSTMENT', quantityDelta, 'Quantity changed while editing item');
+    });
     const updated = sqlite.prepare('SELECT * FROM inventory_items WHERE id = ?').get(id)!;
     res.json(formatInventoryRow(updated));
   } catch (err) {
@@ -327,14 +336,78 @@ workspaceRouter.post('/inventory/:id/adjust', requireAuth, (req, res, next) => {
     if (!Number.isInteger(delta * 1000)) throw new HttpError(400, 'delta supports at most 3 decimal places');
     const nextQty = Number(current.quantity) + delta;
     if (nextQty < 0) throw new HttpError(409, 'adjustment would make stock negative');
-    sqlite
-      .prepare('UPDATE inventory_items SET quantity = ?, last_updated = ? WHERE id = ?')
-      .run(nextQty, formatToday(), id);
+    withSqliteTransaction(() => {
+      sqlite.prepare('UPDATE inventory_items SET quantity = ?, last_updated = ? WHERE id = ?').run(nextQty, formatToday(), id);
+      recordInventoryMovement(id, 'ADJUSTMENT', delta, String(req.body?.reason ?? 'Manual adjustment'));
+    });
     const updated = sqlite.prepare('SELECT * FROM inventory_items WHERE id = ?').get(id)!;
     res.json(formatInventoryRow(updated));
   } catch (err) {
     next(err);
   }
+});
+
+workspaceRouter.get('/inventory/:id/movements', requireAuth, (req, res, next) => {
+  try {
+    const rows = sqlite.prepare('SELECT * FROM inventory_movements WHERE inventory_item_id = ? ORDER BY created_at DESC LIMIT 200').all(req.params.id) as Array<Record<string, unknown>>;
+    res.json(rows.map((row) => ({ id: String(row.id), type: String(row.type), quantityDelta: Number(row.quantity_delta), unitCost: Number(row.unit_cost), reference: row.reference ? String(row.reference) : undefined, reason: String(row.reason ?? ''), createdAt: String(row.created_at) })));
+  } catch (err) { next(err); }
+});
+
+workspaceRouter.post('/inventory/:id/receive', requireAuth, (req, res, next) => {
+  try {
+    const itemId = req.params.id;
+    const quantity = Number(req.body?.quantity);
+    const unitCost = Number(req.body?.unitCost);
+    const supplier = String(req.body?.supplier ?? '').trim();
+    if (!isValidStockNumber(quantity) || quantity <= 0 || !isValidMoney(unitCost)) throw new HttpError(400, 'quantity and unit cost are invalid');
+    const item = sqlite.prepare('SELECT * FROM inventory_items WHERE id = ?').get(itemId) as Record<string, unknown> | undefined;
+    if (!item) throw new HttpError(404, 'inventory item not found');
+    const result = withSqliteTransaction(() => {
+      const receiptId = newId();
+      const receiptNumber = String(req.body?.receiptNumber ?? `RCV-${Date.now()}`);
+      const now = new Date().toISOString();
+      sqlite.prepare('UPDATE inventory_items SET quantity = quantity + ?, unit_cost = ?, supplier = ?, last_updated = ? WHERE id = ?')
+        .run(quantity, unitCost, supplier || item.supplier, formatToday(), itemId);
+      sqlite.prepare('INSERT INTO purchase_receipts (id, receipt_number, supplier, inventory_item_id, item_name, quantity, unit_cost, received_at, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(receiptId, receiptNumber, supplier || String(item.supplier ?? ''), itemId, String(item.name), quantity, unitCost, now, String(req.body?.notes ?? ''));
+      recordInventoryMovement(itemId, 'RECEIPT', quantity, String(req.body?.notes ?? 'Stock received'), receiptNumber, unitCost);
+      return formatInventoryRow(sqlite.prepare('SELECT * FROM inventory_items WHERE id = ?').get(itemId)!);
+    });
+    res.status(201).json(result);
+  } catch (err) { next(err); }
+});
+
+workspaceRouter.get('/inventory/:id/receipts', requireAuth, (req, res, next) => {
+  try {
+    const rows = sqlite.prepare('SELECT * FROM purchase_receipts WHERE inventory_item_id = ? ORDER BY received_at DESC LIMIT 200').all(req.params.id) as Array<Record<string, unknown>>;
+    res.json(rows.map((row) => ({ id: String(row.id), receiptNumber: String(row.receipt_number), supplier: String(row.supplier), quantity: Number(row.quantity), unitCost: Number(row.unit_cost), receivedAt: String(row.received_at), notes: String(row.notes ?? '') })));
+  } catch (err) { next(err); }
+});
+
+workspaceRouter.post('/inventory/receive-batch', requireAuth, (req, res, next) => {
+  try {
+    const supplier = String(req.body?.supplier ?? '').trim();
+    const receiptNumber = String(req.body?.receiptNumber ?? `PO-${Date.now()}`).trim();
+    const lines = Array.isArray(req.body?.items) ? req.body.items as Array<Record<string, unknown>> : [];
+    if (!supplier || !lines.length || lines.length > 200) throw new HttpError(400, 'supplier and at least one restock item are required');
+    const updates = withSqliteTransaction(() => {
+      const now = new Date().toISOString(); const seen = new Set<string>(); const result: ReturnType<typeof formatInventoryRow>[] = [];
+      for (const line of lines) {
+        const id = String(line.inventoryItemId ?? ''); const quantity = Number(line.quantity); const unitCost = Number(line.unitCost);
+        if (!id || seen.has(id) || !isValidStockNumber(quantity) || quantity <= 0 || !isValidMoney(unitCost)) throw new HttpError(400, 'restock item has an invalid product, quantity, or unit cost');
+        seen.add(id);
+        const item = sqlite.prepare('SELECT * FROM inventory_items WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+        if (!item) throw new HttpError(404, 'restock item not found');
+        sqlite.prepare('UPDATE inventory_items SET quantity = quantity + ?, unit_cost = ?, supplier = ?, last_updated = ? WHERE id = ?').run(quantity, unitCost, supplier, formatToday(), id);
+        sqlite.prepare('INSERT INTO purchase_receipts (id, receipt_number, supplier, inventory_item_id, item_name, quantity, unit_cost, received_at, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(newId(), receiptNumber, supplier, id, String(item.name), quantity, unitCost, now, String(req.body?.notes ?? 'Restock receipt'));
+        recordInventoryMovement(id, 'RECEIPT', quantity, String(req.body?.notes ?? 'Restock received'), receiptNumber, unitCost);
+        result.push(formatInventoryRow(sqlite.prepare('SELECT * FROM inventory_items WHERE id = ?').get(id)!));
+      }
+      return result;
+    });
+    res.status(201).json({ receiptNumber, supplier, updatedInventory: updates });
+  } catch (err) { next(err); }
 });
 
 workspaceRouter.post('/inventory/:id/break-pack', requireAuth, (req, res, next) => {
@@ -363,6 +436,8 @@ workspaceRouter.post('/inventory/:id/break-pack', requireAuth, (req, res, next) 
         .prepare('UPDATE inventory_items SET quantity = quantity + ?, last_updated = ? WHERE id = ?')
         .run(Math.round(parentQty * factor * 1000) / 1000, formatToday(), childId);
       if (Number(childChanged.changes) !== 1) throw new HttpError(404, 'child product not found');
+      recordInventoryMovement(parentId, 'PACK_CONVERSION', -parentQty, `Opened into ${String(child.name)}`, childId);
+      recordInventoryMovement(childId, 'PACK_CONVERSION', Math.round(parentQty * factor * 1000) / 1000, `Converted from ${String(parent.name)}`, parentId);
       return {
         parent: formatInventoryRow(sqlite.prepare('SELECT * FROM inventory_items WHERE id = ?').get(parentId)!),
         child: formatInventoryRow(sqlite.prepare('SELECT * FROM inventory_items WHERE id = ?').get(childId)!),
@@ -386,6 +461,79 @@ workspaceRouter.delete('/inventory/:id', requireAuth, (req, res, next) => {
 });
 
 // Sales CRUD
+workspaceRouter.post('/sales/batch', requireAuth, (req, res, next) => {
+  try {
+    const b = req.body ?? {};
+    const lines = Array.isArray(b.items) ? b.items as Array<Record<string, unknown>> : [];
+    if (!String(b.orderNumber ?? '').trim() || lines.length < 1 || lines.length > 100) throw new HttpError(400, 'orderNumber and at least one sale item are required');
+    const status = String(b.status ?? 'COMPLETED').toUpperCase();
+    if (!['COMPLETED', 'PENDING', 'UTANG', 'PARTIAL', 'FOR_DELIVERY'].includes(status)) throw new HttpError(400, 'status is invalid');
+    const customerId = b.customerId ? String(b.customerId) : null;
+    const storeFlags = sqlite.prepare('SELECT require_customer_name FROM workspace_settings LIMIT 1').get() as { require_customer_name?: number } | undefined;
+    if (storeFlags?.require_customer_name && !String(b.customerName ?? '').trim() && !customerId) throw new HttpError(400, 'customerName is required by store settings');
+    if (['UTANG', 'PARTIAL'].includes(status) && !customerId) throw new HttpError(400, 'credit sales require a customer');
+    const parsed: Array<Record<string, unknown> & { quantity: number; unitPrice: number; subtotal: number }> = lines.map((line) => {
+      const quantity = Number(line.quantity); const unitPrice = Number(line.unitPrice);
+      if (!Number.isFinite(quantity) || quantity <= 0 || !Number.isInteger(quantity * 1000) || !isValidMoney(unitPrice)) throw new HttpError(400, 'sale item quantities and prices are invalid');
+      if (!String(line.itemName ?? '').trim()) throw new HttpError(400, 'every sale item needs a name');
+      if (line.unitSold !== undefined && !RETAIL_UNITS.has(String(line.unitSold))) throw new HttpError(400, 'sale item unit is invalid');
+      return { ...line, quantity, unitPrice, subtotal: Math.round(quantity * unitPrice * 100) / 100 };
+    });
+    const subtotal = parsed.reduce((sum, line) => sum + line.subtotal, 0);
+    if (subtotal <= 0) throw new HttpError(400, 'order subtotal must be greater than zero');
+    const discount = Number(b.discountAmount ?? 0); const paid = Number(b.amountPaid ?? (status === 'COMPLETED' ? subtotal - discount : 0));
+    if (!isValidMoney(discount) || discount > subtotal || !isValidMoney(paid) || paid > subtotal - discount) throw new HttpError(400, 'order discount or payment is invalid');
+    if (['UTANG', 'PARTIAL'].includes(status) && paid >= subtotal - discount) throw new HttpError(400, 'credit sale must have an outstanding balance');
+    if (status === 'UTANG' && paid !== 0) throw new HttpError(400, 'UTANG sales cannot include a down payment');
+    if (status === 'PARTIAL' && paid <= 0) throw new HttpError(400, 'PARTIAL sales require a positive down payment');
+    const created = withSqliteTransaction(() => {
+      const now = new Date().toISOString();
+      const orderGroupId = newId();
+      const prepared = parsed.map((line) => {
+        const inventoryId = line.inventoryItemId ? String(line.inventoryItemId) : null;
+        const item = inventoryId ? sqlite.prepare('SELECT * FROM inventory_items WHERE id = ?').get(inventoryId) as Record<string, unknown> | undefined : undefined;
+        if (inventoryId && !item) throw new HttpError(404, 'inventory item not found');
+        const deduct = Boolean(b.deductInventory && inventoryId && b.recordSource === 'POS_LIVE');
+        return { line, item, inventoryId, deduct };
+      });
+      const requiredByItem = new Map<string, number>();
+      for (const row of prepared) if (row.deduct && row.inventoryId) requiredByItem.set(row.inventoryId, (requiredByItem.get(row.inventoryId) ?? 0) + Number(row.line.quantity));
+      for (const [inventoryId, required] of requiredByItem) {
+        const item = sqlite.prepare('SELECT name, quantity FROM inventory_items WHERE id = ?').get(inventoryId) as { name: string; quantity: number };
+        if (Number(item.quantity) < required) throw new HttpError(409, `insufficient stock for ${item.name}`);
+      }
+      const total = subtotal - discount; const due = Math.round((total - paid) * 100) / 100;
+      const customer = customerId && ['UTANG', 'PARTIAL'].includes(status) ? sqlite.prepare('SELECT * FROM utang_customers WHERE id = ?').get(customerId) as Record<string, unknown> | undefined : undefined;
+      if (customerId && ['UTANG', 'PARTIAL'].includes(status) && !customer) throw new HttpError(404, 'utang customer not found');
+      if (customer && Number(customer.current_balance) + due > Number(customer.credit_limit)) throw new HttpError(409, 'sale would exceed the customer credit limit');
+      const sales: Record<string, unknown>[] = []; const updatedInventory: Record<string, unknown>[] = [];
+      let allocated = 0; let allocatedPaid = 0;
+      prepared.forEach(({ line, item, inventoryId, deduct }, index) => {
+        const lineDiscount = index === prepared.length - 1 ? Math.round((discount - allocated) * 100) / 100 : Math.round(discount * Number(line.subtotal) / subtotal * 100) / 100;
+        allocated += lineDiscount;
+        const linePaid = index === prepared.length - 1 ? Math.round((paid - allocatedPaid) * 100) / 100 : Math.round(paid * Number(line.subtotal) / subtotal * 100) / 100;
+        allocatedPaid += linePaid;
+        const id = newId();
+        sqlite.prepare(`INSERT INTO sales (id, order_number, customer_name, channel, inventory_item_id, item_name, sku, quantity, unit_price, unit_sold, unit_cost_snapshot, discount_amount, amount_paid, customer_id, status, record_source, deduct_stock, extra_metadata, date, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .run(id, String(b.orderNumber), String(b.customerName ?? ''), String(b.channel ?? 'In-Store'), inventoryId, String(line.itemName ?? item?.name ?? ''), line.sku ?? item?.sku ?? null, Number(line.quantity), Number(line.unitPrice), String(line.unitSold ?? item?.selling_unit ?? 'pc'), Number(item?.unit_cost ?? 0), lineDiscount, linePaid, customerId, status, String(b.recordSource ?? 'POS_LIVE'), deduct ? 1 : 0, JSON.stringify({ ...(b.extraMetadata ?? {}), multiItemOrder: true, orderGroupId }), String(b.date ?? formatToday()), b.notes ?? null, now);
+        if (deduct && inventoryId) {
+          sqlite.prepare('UPDATE inventory_items SET quantity = quantity - ?, last_updated = ? WHERE id = ?').run(Number(line.quantity), formatToday(), inventoryId);
+          recordInventoryMovement(inventoryId, 'SALE', -Number(line.quantity), `Sale ${String(b.orderNumber)}`, id, Number(item?.unit_cost ?? 0));
+          const inv = sqlite.prepare('SELECT * FROM inventory_items WHERE id = ?').get(inventoryId)!;
+          if (!updatedInventory.some((row) => row.id === inventoryId)) updatedInventory.push(formatInventoryRow(inv));
+        }
+        sales.push(formatSaleRow(sqlite.prepare('SELECT * FROM sales WHERE id = ?').get(id)!));
+      });
+      if (customerId && ['UTANG', 'PARTIAL'].includes(status)) {
+        sqlite.prepare('INSERT INTO utang_transactions (id, customer_id, type, amount, notes, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(newId(), customerId, 'CREDIT', due, `Sale ${String(b.orderNumber)}`, now);
+        sqlite.prepare('UPDATE utang_customers SET current_balance = current_balance + ?, updated_at = ? WHERE id = ?').run(due, now, customerId);
+      }
+      return { sales, updatedInventory };
+    });
+    res.status(201).json(created);
+  } catch (err) { next(err); }
+});
+
 workspaceRouter.post('/sales', requireAuth, (req, res, next) => {
   try {
     const {
@@ -507,6 +655,7 @@ workspaceRouter.post('/sales', requireAuth, (req, res, next) => {
         sqlite
           .prepare('UPDATE inventory_items SET quantity = quantity - ?, last_updated = ? WHERE id = ? AND quantity >= ?')
           .run(qty, formatToday(), String(inventoryItemId), qty);
+        recordInventoryMovement(String(inventoryItemId), 'SALE', -qty, `Sale ${orderNumber}`, saleId, Number(inventory.unit_cost ?? 0));
         const inv = sqlite.prepare('SELECT * FROM inventory_items WHERE id = ?').get(String(inventoryItemId))!;
         updatedInventory = formatInventoryRow(inv);
       }
@@ -599,17 +748,28 @@ workspaceRouter.delete('/sales/:id', requireAuth, (req, res, next) => {
     const { id } = req.params;
     const sale = sqlite.prepare('SELECT * FROM sales WHERE id = ?').get(id);
     if (!sale) throw new HttpError(404, 'sale not found');
-    if (sale.customer_id && ['UTANG', 'PARTIAL'].includes(String(sale.status))) {
+    const extra = JSON.parse(String(sale.extra_metadata || '{}')) as Record<string, unknown>;
+    const groupId = typeof extra.orderGroupId === 'string' ? extra.orderGroupId : null;
+    const groupedSales = groupId
+      ? sqlite.prepare("SELECT * FROM sales WHERE json_extract(extra_metadata, '$.orderGroupId') = ? AND status <> 'VOIDED'").all(groupId) as Array<Record<string, unknown>>
+      : [sale as Record<string, unknown>];
+    if (groupedSales.some((row) => row.customer_id && ['UTANG', 'PARTIAL'].includes(String(row.status)))) {
       throw new HttpError(409, 'credit sale cannot be voided until its ledger balance is settled');
     }
-    withSqliteTransaction(() => {
-      if (sale.deduct_stock && sale.inventory_item_id) {
-        sqlite.prepare('UPDATE inventory_items SET quantity = quantity + ?, last_updated = ? WHERE id = ?')
-          .run(Number(sale.quantity), formatToday(), String(sale.inventory_item_id));
+    const updatedInventory = withSqliteTransaction(() => {
+      const inventoryIds = new Set<string>();
+      for (const line of groupedSales) {
+        if (line.deduct_stock && line.inventory_item_id) {
+          sqlite.prepare('UPDATE inventory_items SET quantity = quantity + ?, last_updated = ? WHERE id = ?')
+            .run(Number(line.quantity), formatToday(), String(line.inventory_item_id));
+          inventoryIds.add(String(line.inventory_item_id));
+          recordInventoryMovement(String(line.inventory_item_id), 'SALE_VOID', Number(line.quantity), `Voided sale ${String(line.order_number)}`, String(line.id), Number(line.unit_cost_snapshot ?? 0));
+        }
+        sqlite.prepare("UPDATE sales SET status = 'VOIDED', deduct_stock = 0 WHERE id = ?").run(String(line.id));
       }
-      sqlite.prepare("UPDATE sales SET status = 'VOIDED', deduct_stock = 0 WHERE id = ?").run(id);
+      return [...inventoryIds].map((inventoryId) => formatInventoryRow(sqlite.prepare('SELECT * FROM inventory_items WHERE id = ?').get(inventoryId)!));
     });
-    res.status(204).send();
+    res.json({ updatedInventory, voidedSaleIds: groupedSales.map((row) => String(row.id)) });
   } catch (err) {
     next(err);
   }

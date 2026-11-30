@@ -19,7 +19,17 @@ const AUTH_MODE_STORAGE_KEY = 'tallyledger_auth_mode';
 
 export type AuthMode = 'offline' | 'online';
 export type WorkspaceSnapshot = Record<string, Record<string, unknown>[]>;
-export const isHostedRuntime = import.meta.env.VITE_HOSTED_RUNTIME === 'true';
+export interface HostedWorkspaceMergePreview {
+  existingCounts: Record<string, number>;
+  incomingCounts: Record<string, number>;
+  addedCounts: Record<string, number>;
+  identicalCounts: Record<string, number>;
+  conflicts: Array<{ table: string; id: string; reason: string }>;
+  conflictCount: number;
+  canMerge: boolean;
+}
+const isDesktopRuntime = typeof window !== 'undefined' && window.tallyLedger?.platform === 'desktop';
+export const isWebRuntime = !isDesktopRuntime;
 
 async function hostedBackupRequest<T>(
   apiUrl: string,
@@ -46,7 +56,7 @@ async function hostedBackupRequest<T>(
 }
 
 export function getAuthMode(): AuthMode {
-  if (isHostedRuntime) return 'online';
+  if (isWebRuntime) return 'online';
   try {
     return localStorage.getItem(AUTH_MODE_STORAGE_KEY) === 'online' ? 'online' : 'offline';
   } catch {
@@ -55,7 +65,7 @@ export function getAuthMode(): AuthMode {
 }
 
 export function setAuthModeStorage(mode: AuthMode): void {
-  if (isHostedRuntime && mode !== 'online') return;
+  if (isWebRuntime && mode !== 'online') return;
   try {
     localStorage.setItem(AUTH_MODE_STORAGE_KEY, mode);
   } catch {
@@ -128,7 +138,7 @@ export const api = {
   login: (
     identifier: string,
     password: string,
-    mode: AuthMode = isHostedRuntime ? 'online' : 'offline',
+    mode: AuthMode = isWebRuntime ? 'online' : 'offline',
     syncFromCloud = false
   ) =>
     request<{
@@ -178,6 +188,13 @@ export const api = {
       body: JSON.stringify({ delta }),
     }),
 
+  receiveInventory: (id: string, data: { quantity: number; unitCost: number; supplier: string; notes?: string }) =>
+    request<InventoryItem>(`/api/workspace/inventory/${id}/receive`, { method: 'POST', body: JSON.stringify(data) }),
+  receiveRestock: (data: { supplier: string; items: Array<{ inventoryItemId: string; quantity: number; unitCost: number }> }) =>
+    request<{ receiptNumber: string; supplier: string; updatedInventory: InventoryItem[] }>('/api/workspace/inventory/receive-batch', { method: 'POST', body: JSON.stringify(data) }),
+  getInventoryMovements: (id: string) =>
+    request<Array<{ id: string; type: string; quantityDelta: number; unitCost: number; reference?: string; reason: string; createdAt: string }>>(`/api/workspace/inventory/${id}/movements`),
+
   breakPack: (parentProductId: string, childProductId: string, parentQty: number) =>
     request<{ parent: InventoryItem; child: InventoryItem }>(`/api/workspace/inventory/${parentProductId}/break-pack`, {
       method: 'POST', body: JSON.stringify({ childProductId, parentQty }),
@@ -195,6 +212,9 @@ export const api = {
       body: JSON.stringify({ ...sale, deductInventory }),
     }),
 
+  addSales: (order: Omit<SaleRecord, 'id' | 'inventoryItemId' | 'itemName' | 'sku' | 'quantity' | 'unitPrice' | 'unitSold'> & { items: Array<{ inventoryItemId?: string; itemName: string; sku?: string; quantity: number; unitPrice: number; unitSold?: SaleRecord['unitSold'] }> }, deductInventory: boolean) =>
+    request<{ sales: SaleRecord[]; updatedInventory: InventoryItem[] }>('/api/workspace/sales/batch', { method: 'POST', body: JSON.stringify({ ...order, deductInventory }) }),
+
   updateSale: (sale: SaleRecord) =>
     request<SaleRecord>(`/api/workspace/sales/${sale.id}`, {
       method: 'PATCH',
@@ -202,7 +222,7 @@ export const api = {
     }),
 
   deleteSale: (id: string) =>
-    request<void>(`/api/workspace/sales/${id}`, {
+    request<{ updatedInventory: InventoryItem[]; voidedSaleIds: string[] }>(`/api/workspace/sales/${id}`, {
       method: 'DELETE',
     }),
   importNotebookSales: (importId: string, rows: Array<{ rowNumber: number; date: string; quantity: number; product: string; sales: number }>) =>
@@ -286,6 +306,39 @@ export const api = {
     }>(apiUrl, accessToken, '/snapshot', {
       method: 'POST',
       body: JSON.stringify({ confirmLocalToCloud: true, snapshot }),
+    }),
+
+  previewHostedWorkspaceMerge: (apiUrl: string, accessToken: string, snapshot: WorkspaceSnapshot) =>
+    hostedBackupRequest<HostedWorkspaceMergePreview>(apiUrl, accessToken, '/merge-preview', {
+      method: 'POST',
+      body: JSON.stringify({ snapshot }),
+    }),
+
+  mergeHostedWorkspace: (apiUrl: string, accessToken: string, snapshot: WorkspaceSnapshot) =>
+    hostedBackupRequest<HostedWorkspaceMergePreview & { ok: boolean; backedUpAt: string }>(
+      apiUrl,
+      accessToken,
+      '/merge',
+      { method: 'POST', body: JSON.stringify({ confirmMerge: true, snapshot }) }
+    ),
+
+  getHostedWorkspaceSnapshot: (apiUrl: string, accessToken: string) =>
+    hostedBackupRequest<{ snapshot: WorkspaceSnapshot; updatedAt: string }>(
+      apiUrl,
+      accessToken,
+      '/workspace'
+    ),
+
+  previewLocalWorkspaceMerge: (snapshot: WorkspaceSnapshot) =>
+    request<HostedWorkspaceMergePreview>('/api/backup/merge-preview', {
+      method: 'POST',
+      body: JSON.stringify({ snapshot }),
+    }),
+
+  mergeIntoLocalWorkspace: (snapshot: WorkspaceSnapshot) =>
+    request<HostedWorkspaceMergePreview & { ok: boolean }>(`/api/backup/merge`, {
+      method: 'POST',
+      body: JSON.stringify({ confirmMerge: true, snapshot }),
     }),
 
 };

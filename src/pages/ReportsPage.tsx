@@ -1,14 +1,18 @@
 import React, { useMemo, useState } from 'react';
-import { Download } from 'lucide-react';
+import { Download, FileText } from 'lucide-react';
 import { AccountRecord, InventoryItem, MonthlyCashFlow, SaleRecord } from '../types';
 import { TIMEFRAME_METRICS } from '../data/initialData';
 import { downloadCsv, formatCurrency, formatNumber, getCurrencySymbol } from '../utils/format';
+import { SalesReportGenerator } from '../components/SalesReportGenerator';
+import { PageGuideButton } from '../components/PageGuideButton';
+import { HeaderMoreMenu } from '../components/HeaderMoreMenu';
 
 interface ReportsPageProps {
   accounts: AccountRecord[];
   inventory: InventoryItem[];
   monthlyCashFlow: MonthlyCashFlow[];
   sales: SaleRecord[];
+  storeName?: string;
 }
 
 type ReportTab = 'financial' | 'expenses' | 'inventory' | 'sales';
@@ -18,8 +22,10 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   inventory,
   monthlyCashFlow,
   sales,
+  storeName = 'TallyLedger',
 }) => {
   const [activeTab, setActiveTab] = useState<ReportTab>('financial');
+  const [showReportGenerator, setShowReportGenerator] = useState(false);
   const [activePoint, setActivePoint] = useState<{
     index: number;
     series: 'income' | 'net';
@@ -160,12 +166,26 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     })
     .join(' ');
 
+  if (showReportGenerator) {
+    return (
+      <SalesReportGenerator
+        sales={sales}
+        inventory={inventory}
+        storeName={storeName}
+        onClose={() => setShowReportGenerator(false)}
+      />
+    );
+  }
+
   return (
     <div className="space-y-4 sm:space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <h1 className="font-serif text-[24px] sm:text-[26px] font-semibold tracking-tight text-[#23281E]">
-          Reports
-        </h1>
+        <div className="flex items-center gap-2.5">
+          <h1 className="font-serif text-[24px] sm:text-[26px] font-semibold tracking-tight text-[#23281E]">
+            Reports
+          </h1>
+          <PageGuideButton pageId="reports" />
+        </div>
 
         <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2.5">
           <div
@@ -198,14 +218,24 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
             ))}
           </div>
 
-          <button
-            type="button"
-            onClick={handleExportReport}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#2C3327] px-3.5 py-2 text-[12.5px] font-medium text-[#FCFBF8] hover:bg-[#3A4333] transition-colors whitespace-nowrap shrink-0"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>CSV</span>
-          </button>
+          <HeaderMoreMenu
+            ariaLabel="More report actions"
+            items={[
+              {
+                id: 'sales-report-pdf',
+                label: 'Sales Report PDF',
+                icon: <FileText className="h-3.5 w-3.5 text-[#9B7849]" />,
+                onClick: () => setShowReportGenerator(true),
+              },
+              {
+                id: 'export-csv',
+                label: 'Export CSV',
+                icon: <Download className="h-3.5 w-3.5 text-[#6E7166]" />,
+                onClick: handleExportReport,
+                dividerBefore: true,
+              },
+            ]}
+          />
         </div>
       </div>
 

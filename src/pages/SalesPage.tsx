@@ -1,25 +1,36 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { PageGuideButton } from '../components/PageGuideButton';
+import { HeaderMoreMenu } from '../components/HeaderMoreMenu';
 import {
+  ArrowLeft,
   ArrowUpDown,
   CheckCircle2,
   Download,
   Upload,
   Pencil,
   Plus,
+  QrCode,
   Search,
+  ShoppingBag,
   Trash2,
   X,
   Settings2,
 } from 'lucide-react';
-import { InventoryItem, SaleChannel, SaleRecord, SaleStatus, SalesFieldKey, ShortcutAction, WorkspaceSettings } from '../types';
+import { InventoryItem, PosMobileTab, PosOrder, SaleChannel, SaleRecord, SaleStatus, SalesFieldKey, ShortcutAction, WorkspaceSettings } from '../types';
 import { downloadCsv, formatCurrency, formatNumber, getCurrencySymbol } from '../utils/format';
 import { api } from '../api/client';
 import type { UtangCustomer } from '../types';
+import { NotebookImportModal, NotebookImportPreview, NotebookImportResult } from '../components/NotebookImportModal';
+import { usePrompt } from '../components/PromptDialog';
+import { QrScannerModal } from '../components/QrScannerModal';
+import { extractScanCandidates, findInventoryByScan, getItemRetailPrice } from '../utils/qrCode';
+import { PosPage } from './PosPage';
 
 interface SalesPageProps {
   sales: SaleRecord[];
   inventory: InventoryItem[];
   onAddSale: (sale: Omit<SaleRecord, 'id'>, deductInventory: boolean) => void | Promise<void>;
+  onAddSales?: (order: Omit<SaleRecord, 'id' | 'inventoryItemId' | 'itemName' | 'sku' | 'quantity' | 'unitPrice' | 'unitSold'> & { items: Array<{ inventoryItemId?: string; itemName: string; sku?: string; quantity: number; unitPrice: number; unitSold?: SaleRecord['unitSold'] }> }, deductInventory: boolean) => void | Promise<void>;
   onUpdateSale: (sale: SaleRecord) => void | Promise<void>;
   onDeleteSale: (id: string) => void | Promise<void>;
   requireCustomerName?: boolean;
@@ -28,6 +39,7 @@ interface SalesPageProps {
   keyboardShortcuts?: Partial<Record<ShortcutAction, string>>;
   onSaveSettings: (next: WorkspaceSettings) => void;
   settings: WorkspaceSettings;
+  cashierName?: string;
 }
 
 type SortField = 'orderNumber' | 'customerName' | 'channel' | 'quantity' | 'total' | 'status';
@@ -44,6 +56,10 @@ function getStatusBadgeClass(status: SaleStatus): string {
     return 'bg-[#FBF3E4] text-[#8E6733] border-[#EAD8B8]';
   }
   return 'bg-[#F9ECE9] text-[#8C3A2B] border-[#E8C9C3]';
+}
+
+function distinctOrderCount(records: SaleRecord[]): number {
+  return new Set(records.map((sale) => typeof sale.extraMetadata?.orderGroupId === 'string' ? sale.extraMetadata.orderGroupId : sale.orderNumber)).size;
 }
 
 function parseCsvRows(text: string): string[][] {
@@ -73,6 +89,7 @@ export const SalesPage: React.FC<SalesPageProps> = ({
   sales,
   inventory,
   onAddSale,
+  onAddSales,
   onUpdateSale,
   onDeleteSale,
   requireCustomerName = false,
@@ -81,6 +98,7 @@ export const SalesPage: React.FC<SalesPageProps> = ({
   keyboardShortcuts = {},
   onSaveSettings,
   settings,
+  cashierName = 'Cashier',
 }) => {
   const [search, setSearch] = useState('');
   const [channelFilter, setChannelFilter] = useState<'All' | SaleChannel>('All');
@@ -108,7 +126,12 @@ export const SalesPage: React.FC<SalesPageProps> = ({
   const [creditCustomers, setCreditCustomers] = useState<UtangCustomer[]>([]);
   const [discountAmount, setDiscountAmount] = useState('0');
   const [amountPaid, setAmountPaid] = useState('0');
+  const [saleCart, setSaleCart] = useState<Array<{ inventoryItemId?: string; itemName: string; sku?: string; quantity: number; unitPrice: number; unitSold?: SaleRecord['unitSold'] }>>([]);
+  const { showAlert } = usePrompt();
   const [importingNotebook, setImportingNotebook] = useState(false);
+  const [notebookPreview, setNotebookPreview] = useState<NotebookImportPreview | null>(null);
+  const [notebookResult, setNotebookResult] = useState<NotebookImportResult | null>(null);
+  const [notebookImportError, setNotebookImportError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState('');
   const [deleteError, setDeleteError] = useState('');
   const [visibleFields, setVisibleFields] = useState(fieldVisibility);
@@ -116,6 +139,11 @@ export const SalesPage: React.FC<SalesPageProps> = ({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkChannel, setBulkChannel] = useState<SaleChannel>('In-Store');
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [posOpen, setPosOpen] = useState(false);
+  const [posMobileTab, setPosMobileTab] = useState<PosMobileTab>('kiosk');
+  const [posCartCount, setPosCartCount] = useState(0);
+  const [posOrders, setPosOrders] = useState<PosOrder[]>([]);
+  const [qrOpen, setQrOpen] = useState(false);
   const visible = (key: SalesFieldKey) => visibleFields[key] !== false;
 
   useEffect(() => setVisibleFields(fieldVisibility), [fieldVisibility]);
@@ -165,16 +193,18 @@ export const SalesPage: React.FC<SalesPageProps> = ({
     const pending = sales.filter((s) => ['Pending', 'PENDING', 'UTANG', 'PARTIAL', 'FOR_DELIVERY'].includes(s.status));
     const totalRevenue = completed.reduce((sum, s) => sum + s.quantity * s.unitPrice - (s.discountAmount ?? 0), 0);
     const pendingTotal = pending.reduce((sum, s) => sum + Math.max(0, s.quantity * s.unitPrice - (s.discountAmount ?? 0) - (s.amountPaid ?? 0)), 0);
-    const totalOrders = sales.length;
-    const avgOrderValue = completed.length > 0 ? totalRevenue / completed.length : 0;
+    const totalOrders = distinctOrderCount(sales);
+    const completedOrders = distinctOrderCount(completed);
+    const pendingOrders = distinctOrderCount(pending);
+    const avgOrderValue = completedOrders > 0 ? totalRevenue / completedOrders : 0;
 
     return {
       totalRevenue,
       totalOrders,
-      completedCount: completed.length,
+      completedCount: completedOrders,
       avgOrderValue,
       pendingTotal,
-      pendingCount: pending.length,
+      pendingCount: pendingOrders,
     };
   }, [sales]);
 
@@ -253,6 +283,7 @@ export const SalesPage: React.FC<SalesPageProps> = ({
     setCustomerId('');
     setDiscountAmount('0');
     setAmountPaid('0');
+    setSaleCart([]);
     setModalOpen(true);
   };
 
@@ -298,10 +329,12 @@ export const SalesPage: React.FC<SalesPageProps> = ({
     const parsedDiscount = Math.max(0, parseFloat(discountAmount) || 0);
     const parsedPaid = Math.max(0, parseFloat(amountPaid) || 0);
     const selectedCustomer = creditCustomers.find((customer) => customer.id === customerId);
-    if (!orderNumber.trim() || (!customerId && !customerName.trim()) || !itemName.trim()) {
-      setSubmitError('Enter an order number, customer or walk-in name, and item name.');
+    const items = [...saleCart, ...(itemName.trim() ? [{ inventoryItemId: selectedInventoryId || undefined, itemName: itemName.trim(), sku: sku.trim() || undefined, quantity: parsedQty, unitPrice: parsedPrice, unitSold: inventory.find((item) => item.id === selectedInventoryId)?.sellingUnit ?? inventory.find((item) => item.id === selectedInventoryId)?.baseUnit ?? 'pc' as const }] : [])];
+    if (!orderNumber.trim() || (!customerId && !customerName.trim()) || items.length === 0) {
+      setSubmitError('Enter an order number, customer or walk-in name, and at least one item.');
       return;
     }
+    if (items.length > 1 && !onAddSales) { setSubmitError('Multi-item checkout is unavailable.'); return; }
     if (['UTANG', 'PARTIAL'].includes(status) && !customerId) {
       setSubmitError('Choose a utang customer for a credit sale.');
       return;
@@ -318,7 +351,7 @@ export const SalesPage: React.FC<SalesPageProps> = ({
       unitPrice: parsedPrice,
       unitSold: inventory.find((item) => item.id === selectedInventoryId)?.sellingUnit ?? inventory.find((item) => item.id === selectedInventoryId)?.baseUnit ?? 'pc',
       discountAmount: parsedDiscount,
-      amountPaid: status === 'Completed' ? parsedQty * parsedPrice - parsedDiscount : parsedPaid,
+      amountPaid: status === 'Completed' ? items.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0) - parsedDiscount : parsedPaid,
       ...(customerId ? { customerId } : {}),
       recordSource: 'POS_LIVE' as const,
       deductStock: deductInventory,
@@ -330,8 +363,11 @@ export const SalesPage: React.FC<SalesPageProps> = ({
     try {
       if (editingSale) {
         await onUpdateSale({ ...editingSale, ...payload });
+      } else if (saleCart.length > 0 && onAddSales) {
+        const { inventoryItemId: _inventoryItemId, itemName: _itemName, sku: _sku, quantity: _quantity, unitPrice: _unitPrice, unitSold: _unitSold, ...order } = payload;
+        await onAddSales({ ...order, items }, deductInventory && status !== 'Refunded' && status !== 'VOIDED');
       } else {
-        await onAddSale(payload, deductInventory && Boolean(selectedInventoryId) && status !== 'Refunded' && status !== 'VOIDED');
+        await onAddSale({ ...payload, ...(items[0] ?? {}) }, deductInventory && Boolean(items[0]?.inventoryItemId) && status !== 'Refunded' && status !== 'VOIDED');
       }
       setModalOpen(false);
     } catch (error) {
@@ -392,39 +428,208 @@ export const SalesPage: React.FC<SalesPageProps> = ({
         sales: Number(String(cells[salesColumn] ?? '').replace(/[,₱$\s]/g, '')),
       }));
       const importId = `${file.name.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 20)}-${file.lastModified}-${file.size}`;
-      if (!window.confirm(`Import ${rows.length} notebook rows from ${file.name}? Imported rows will be archived and will not deduct stock.`)) return;
-      setImportingNotebook(true);
-      const result = await api.importNotebookSales(importId, rows);
-      window.alert(`Imported ${result.imported} rows. Skipped ${result.skipped.length}.`);
-      window.location.reload();
+      setNotebookImportError(null);
+      setNotebookResult(null);
+      setNotebookPreview({ importId, fileName: file.name, rows });
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : 'Could not import notebook CSV');
+      await showAlert({
+        title: 'Invalid Notebook CSV',
+        message: error instanceof Error ? error.message : 'Could not read notebook CSV file.',
+        tone: 'error',
+      });
+    }
+  };
+
+  const confirmNotebookImport = async () => {
+    if (!notebookPreview) return;
+    setImportingNotebook(true);
+    setNotebookImportError(null);
+    try {
+      const result = await api.importNotebookSales(notebookPreview.importId, notebookPreview.rows);
+      setNotebookPreview(null);
+      setNotebookResult({ imported: result.imported, skipped: result.skipped });
+    } catch (error) {
+      setNotebookImportError(error instanceof Error ? error.message : 'Could not import notebook CSV');
     } finally {
       setImportingNotebook(false);
     }
   };
 
+  const finishNotebookImport = () => {
+    const shouldReload = Boolean(notebookResult && notebookResult.imported > 0);
+    setNotebookResult(null);
+    setNotebookPreview(null);
+    setNotebookImportError(null);
+    if (shouldReload) {
+      window.location.reload();
+    }
+  };
+
+  const handleCompletePosSale = (
+    orderData: Omit<PosOrder, 'id' | 'receiptNo' | 'timestamp'>
+  ): PosOrder => {
+    const nextIndex = posOrders.length + 1001;
+    const receiptNo = `POS-${nextIndex}`;
+    const now = new Date();
+    const timestamp = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const today = now.toISOString().slice(0, 10);
+
+    const createdOrder: PosOrder = {
+      ...orderData,
+      id: `pos-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      receiptNo,
+      timestamp,
+    };
+
+    setPosOrders((prev) => [createdOrder, ...prev]);
+
+    const totalBeforeDiscount = orderData.items.reduce(
+      (sum, line) => sum + line.unitPrice * line.quantity,
+      0
+    );
+
+    void (async () => {
+      for (let idx = 0; idx < orderData.items.length; idx += 1) {
+        const line = orderData.items[idx];
+        const lineGross = line.unitPrice * line.quantity;
+        const lineDiscount =
+          orderData.discountAmount > 0 && totalBeforeDiscount > 0
+            ? Math.round(orderData.discountAmount * (lineGross / totalBeforeDiscount) * 100) / 100
+            : 0;
+        const orderNumber =
+          orderData.items.length > 1 ? `${receiptNo}-${idx + 1}` : receiptNo;
+
+        await onAddSale(
+          {
+            orderNumber,
+            customerName: orderData.customerName,
+            channel: 'POS',
+            inventoryItemId: line.inventoryId,
+            itemName: line.name,
+            sku: line.sku,
+            quantity: line.quantity,
+            unitPrice: line.unitPrice,
+            discountAmount: lineDiscount,
+            amountPaid: Math.max(0, lineGross - lineDiscount),
+            status: 'Completed',
+            date: today,
+            notes: `POS ${orderData.paymentMethod} · ${orderData.cashierName}`,
+          },
+          true
+        );
+      }
+    })();
+
+    return createdOrder;
+  };
+
+  if (posOpen) {
+    const mobileTabs: { id: PosMobileTab; label: string }[] = [
+      { id: 'kiosk', label: posCartCount > 0 ? `Order (${posCartCount})` : 'Order' },
+      { id: 'products', label: 'Products' },
+      { id: 'sales_log', label: `Log (${posOrders.length})` },
+      { id: 'metrics', label: 'Shift' },
+    ];
+
+    return (
+      <div className="flex flex-col gap-4 md:h-[calc(100vh-3rem)] lg:h-[calc(100vh-3.5rem)]">
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setPosOpen(false)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#DDD6C7] bg-[#FCFBF8] px-3 py-1.5 text-[12.5px] font-medium text-[#2C3327] hover:bg-[#EFEAE0] transition-colors"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Back to Sales</span>
+            </button>
+            <h1 className="font-serif text-[22px] sm:text-[24px] font-semibold tracking-tight text-[#23281E]">
+              Point of Sale
+            </h1>
+          </div>
+
+          <div className="flex items-center gap-1 rounded-lg border border-[#DDD6C7] bg-[#FCFBF8] p-1 md:hidden">
+            {mobileTabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setPosMobileTab(tab.id)}
+                className={`rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors ${posMobileTab === tab.id
+                  ? 'bg-[#2C3327] text-[#FCFBF8]'
+                  : 'text-[#6E7166] hover:text-[#23281E]'
+                  }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex-1 min-h-0">
+          <PosPage
+            storeName={settings.storeName || 'TallyLedger'}
+            cashierName={cashierName}
+            inventory={inventory}
+            orders={posOrders}
+            mobileTab={posMobileTab}
+            onChangeMobileTab={setPosMobileTab}
+            onCartCountChange={setPosCartCount}
+            onCompleteSale={handleCompletePosSale}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  const orderSubtotal = saleCart.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0)
+    + (itemName.trim() ? (parseFloat(quantity) || 0) * (parseFloat(unitPrice) || 0) : 0);
+  const orderTotal = Math.max(0, orderSubtotal - (parseFloat(discountAmount) || 0));
+
   return (
     <div className="space-y-4 sm:space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <h1 className="font-serif text-[24px] sm:text-[26px] font-semibold tracking-tight text-[#23281E]">
-          Sales
-        </h1>
-
         <div className="flex items-center gap-2.5">
-          <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[#DDD6C7] bg-[#FCFBF8] px-3.5 py-2 text-[12.5px] font-medium text-[#2C3327] hover:bg-[#EFEAE0]">
-            <Upload className="h-3.5 w-3.5 text-[#6E7166]" />
-            <span>{importingNotebook ? 'Importing…' : 'Import notebook CSV'}</span>
-            <input type="file" accept=".csv,text/csv" className="sr-only" disabled={importingNotebook} onChange={handleNotebookImport} />
-          </label>
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="inline-flex items-center gap-2 rounded-lg border border-[#DDD6C7] bg-[#FCFBF8] px-3.5 py-2 text-[12.5px] font-medium text-[#2C3327] hover:bg-[#EFEAE0] transition-colors whitespace-nowrap shrink-0"
-          >
-            <Download className="h-3.5 w-3.5 text-[#6E7166]" />
-            <span>Export CSV</span>
-          </button>
+          <h1 className="font-serif text-[24px] sm:text-[26px] font-semibold tracking-tight text-[#23281E]">
+            Sales
+          </h1>
+          <PageGuideButton pageId="sales" />
+        </div>
+
+        <div className="flex items-center gap-2">
+          <HeaderMoreMenu
+            ariaLabel="More sales actions"
+            items={[
+              {
+                id: 'pos',
+                label: 'Open POS Terminal',
+                icon: <ShoppingBag className="h-3.5 w-3.5 text-[#9B7849]" />,
+                onClick: () => setPosOpen(true),
+              },
+              {
+                id: 'scan-qr',
+                label: 'Scan QR Code',
+                icon: <QrCode className="h-3.5 w-3.5 text-[#9B7849]" />,
+                onClick: () => setQrOpen(true),
+              },
+              {
+                id: 'import-notebook',
+                label: importingNotebook ? 'Importing…' : 'Import notebook CSV',
+                icon: <Upload className="h-3.5 w-3.5 text-[#6E7166]" />,
+                disabled: importingNotebook,
+                dividerBefore: true,
+                fileInput: {
+                  accept: '.csv,text/csv',
+                  onChange: handleNotebookImport,
+                },
+              },
+              {
+                id: 'export-csv',
+                label: 'Export CSV',
+                icon: <Download className="h-3.5 w-3.5 text-[#6E7166]" />,
+                onClick: handleExportCsv,
+              },
+            ]}
+          />
           <button
             type="button"
             onClick={openAddModal}
@@ -514,11 +719,11 @@ export const SalesPage: React.FC<SalesPageProps> = ({
               {(['All', ...STATUSES, 'Refunded', 'VOIDED'] as StatusFilter[]).map((statusOption) => <option key={statusOption} value={statusOption}>{statusOption === 'All' ? 'All statuses' : statusOption}</option>)}
             </select>
             <div className="relative">
-              <button type="button" onClick={() => setSettingsOpen((open) => !open)} aria-label="Sales display settings" className="inline-flex items-center gap-2 rounded-lg border border-[#DDD6C7] bg-white px-3 py-2 text-[12.5px] font-medium text-[#2C3327]"><Settings2 className="h-4 w-4"/><span className="hidden sm:inline">View</span></button>
-              {settingsOpen && <div className="absolute right-0 z-20 mt-2 w-56 rounded-lg border border-[#E3DDD0] bg-white p-3 shadow-lg"><div className="mb-2 text-xs font-semibold">Show fields</div>{(['customerName','channel','inventoryItem','sku','quantity','unitPrice','status','date','notes'] as SalesFieldKey[]).map((key) => <label key={key} className="flex items-center gap-2 py-1 text-xs capitalize"><input type="checkbox" checked={visible(key)} onChange={(e) => saveFieldVisibility(key,e.target.checked)}/>{key === 'inventoryItem' ? 'Item' : key.replace(/[A-Z]/g, (m) => ` ${m.toLowerCase()}`)}</label>)}</div>}
+              <button type="button" onClick={() => setSettingsOpen((open) => !open)} aria-label="Sales display settings" className="inline-flex items-center gap-2 rounded-lg border border-[#DDD6C7] bg-white px-3 py-2 text-[12.5px] font-medium text-[#2C3327]"><Settings2 className="h-4 w-4" /><span className="hidden sm:inline">View</span></button>
+              {settingsOpen && <div className="absolute right-0 z-20 mt-2 w-56 rounded-lg border border-[#E3DDD0] bg-white p-3 shadow-lg"><div className="mb-2 text-xs font-semibold">Show fields</div>{(['customerName', 'channel', 'inventoryItem', 'sku', 'quantity', 'unitPrice', 'status', 'date', 'notes'] as SalesFieldKey[]).map((key) => <label key={key} className="flex items-center gap-2 py-1 text-xs capitalize"><input type="checkbox" checked={visible(key)} onChange={(e) => saveFieldVisibility(key, e.target.checked)} />{key === 'inventoryItem' ? 'Item' : key.replace(/[A-Z]/g, (m) => ` ${m.toLowerCase()}`)}</label>)}</div>}
             </div>
           </div>
-        {selectedIds.length > 0 && <div className="flex items-center justify-between border-t border-[#EFEAE0] px-4 py-2 text-xs"><span>{selectedIds.length} sales selected</span><div className="flex gap-2"><select aria-label="Bulk sale channel" value={bulkChannel} onChange={(e) => setBulkChannel(e.target.value as SaleChannel)} className="rounded border px-2 py-1">{CHANNELS.map((value) => <option key={value}>{value}</option>)}</select><button type="button" disabled={bulkBusy} onClick={applyBulkChannel} className="rounded bg-[#2C3327] px-3 py-1 text-white">Apply channel</button><button type="button" onClick={() => setSelectedIds([])}>Clear</button></div></div>}
+          {selectedIds.length > 0 && <div className="flex items-center justify-between border-t border-[#EFEAE0] px-4 py-2 text-xs"><span>{selectedIds.length} sales selected</span><div className="flex gap-2"><select aria-label="Bulk sale channel" value={bulkChannel} onChange={(e) => setBulkChannel(e.target.value as SaleChannel)} className="rounded border px-2 py-1">{CHANNELS.map((value) => <option key={value}>{value}</option>)}</select><button type="button" disabled={bulkBusy} onClick={applyBulkChannel} className="rounded bg-[#2C3327] px-3 py-1 text-white">Apply channel</button><button type="button" onClick={() => setSelectedIds([])}>Clear</button></div></div>}
         </div>
 
         {sales.length === 0 ? (
@@ -565,7 +770,7 @@ export const SalesPage: React.FC<SalesPageProps> = ({
                   <div key={sale.id} className="p-4 space-y-2.5">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <input className="mr-2" aria-label={`Select ${sale.orderNumber}`} type="checkbox" checked={selectedIds.includes(sale.id)} onChange={(e) => setSelectedIds((ids) => e.target.checked ? [...ids, sale.id] : ids.filter((id) => id !== sale.id))}/>
+                        <input className="mr-2" aria-label={`Select ${sale.orderNumber}`} type="checkbox" checked={selectedIds.includes(sale.id)} onChange={(e) => setSelectedIds((ids) => e.target.checked ? [...ids, sale.id] : ids.filter((id) => id !== sale.id))} />
                         <div className="flex items-center gap-2">
                           <span className="font-mono text-[11.5px] font-semibold text-[#6E7166]">
                             {sale.orderNumber}
@@ -598,7 +803,7 @@ export const SalesPage: React.FC<SalesPageProps> = ({
                     </div>
 
                     <div className="flex items-center justify-end gap-2 pt-1">
-                    {(sale.status === 'Pending' || sale.status === 'PENDING') && (
+                      {(sale.status === 'Pending' || sale.status === 'PENDING') && (
                         <button
                           type="button"
                           onClick={() => onUpdateSale({ ...sale, status: 'Completed' })}
@@ -635,7 +840,7 @@ export const SalesPage: React.FC<SalesPageProps> = ({
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-[#EFEAE0] bg-[#F8F5EE]/70 text-[11.5px] font-semibold tracking-wide text-[#6E7166]">
-                    <th className="py-3 pl-5 pr-3"><input aria-label="Select all visible sales" type="checkbox" checked={filteredSales.length > 0 && filteredSales.every((sale) => selectedIds.includes(sale.id))} onChange={(e) => setSelectedIds(e.target.checked ? filteredSales.map((sale) => sale.id) : [])}/></th>
+                    <th className="py-3 pl-5 pr-3"><input aria-label="Select all visible sales" type="checkbox" checked={filteredSales.length > 0 && filteredSales.every((sale) => selectedIds.includes(sale.id))} onChange={(e) => setSelectedIds(e.target.checked ? filteredSales.map((sale) => sale.id) : [])} /></th>
                     <th className="py-3 pl-5 pr-3">
                       <button
                         type="button"
@@ -705,7 +910,7 @@ export const SalesPage: React.FC<SalesPageProps> = ({
                     const total = sale.quantity * sale.unitPrice - (sale.discountAmount ?? 0);
                     return (
                       <tr key={sale.id} className="hover:bg-[#F8F5EE]/60 transition-colors">
-                        <td className="py-3.5 pl-5 pr-3 align-top"><input aria-label={`Select ${sale.orderNumber}`} type="checkbox" checked={selectedIds.includes(sale.id)} onChange={(e) => setSelectedIds((ids) => e.target.checked ? [...ids, sale.id] : ids.filter((id) => id !== sale.id))}/></td>
+                        <td className="py-3.5 pl-5 pr-3 align-top"><input aria-label={`Select ${sale.orderNumber}`} type="checkbox" checked={selectedIds.includes(sale.id)} onChange={(e) => setSelectedIds((ids) => e.target.checked ? [...ids, sale.id] : ids.filter((id) => id !== sale.id))} /></td>
                         <td className="py-3.5 pl-5 pr-3 align-top">
                           <div className="font-mono text-[12px] font-semibold text-[#23281E]">
                             {sale.orderNumber}
@@ -787,8 +992,8 @@ export const SalesPage: React.FC<SalesPageProps> = ({
 
             <div className="flex flex-col gap-1 border-t border-[#EFEAE0] bg-[#F8F5EE]/50 px-5 py-3 text-[12px] text-[#6E7166] sm:flex-row sm:items-center sm:justify-between">
               <span>
-                Showing <strong className="text-[#23281E]">{filteredSales.length}</strong> of{' '}
-                {sales.length} orders ({formatNumber(filteredUnits)} units)
+                Showing <strong className="text-[#23281E]">{distinctOrderCount(filteredSales)}</strong> of{' '}
+                {summary.totalOrders} orders ({formatNumber(filteredUnits)} units)
               </span>
               <span className="tabular-nums">
                 Active Revenue:{' '}
@@ -802,11 +1007,16 @@ export const SalesPage: React.FC<SalesPageProps> = ({
       {/* Add / Edit Sale Modal */}
       {modalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1B1F17]/50 p-4 backdrop-blur-[1px]">
-          <div className="w-full max-w-lg rounded-2xl border border-[#E6E0D3] bg-[#FCFBF8] shadow-xl">
-            <div className="flex items-center justify-between border-b border-[#EFEAE0] px-6 py-4">
-              <h2 className="font-serif text-[19px] font-semibold text-[#23281E]">
-                {editingSale ? 'Edit Sale Order' : 'Record New Sale'}
-              </h2>
+          <div className="flex max-h-[calc(100dvh-2rem)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#E6E0D3] bg-[#FCFBF8] shadow-xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-[#EFEAE0] px-5 py-4 sm:px-6">
+              <div>
+                <h2 className="font-serif text-[19px] font-semibold text-[#23281E]">
+                  {editingSale ? 'Edit Sale Order' : 'Record New Sale'}
+                </h2>
+                <p className="mt-0.5 text-[12px] text-[#7D8075]">
+                  {editingSale ? 'Update the sale details below.' : 'Add customer details and items to this order.'}
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
@@ -817,7 +1027,9 @@ export const SalesPage: React.FC<SalesPageProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-4 px-6 py-5">
+            <form onSubmit={handleSubmit} className="min-h-0 space-y-5 overflow-y-auto px-5 py-5 sm:px-6">
+              <div>
+                <div className="mb-2.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#8A806E]">Order details</div>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <label className="block text-[11.5px] font-semibold text-[#55584F]">
@@ -885,7 +1097,10 @@ export const SalesPage: React.FC<SalesPageProps> = ({
                 </div>
               </div>
 
+              </div>
+
               <div>
+                <div className="mb-2.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#8A806E]">Items</div>
                 <label className="block text-[11.5px] font-semibold text-[#55584F]">
                   Link Inventory Item (Optional)
                 </label>
@@ -910,7 +1125,7 @@ export const SalesPage: React.FC<SalesPageProps> = ({
                   </label>
                   <input
                     type="text"
-                    required
+                    required={saleCart.length === 0}
                     value={itemName}
                     onChange={(e) => setItemName(e.target.value)}
                     placeholder="Product or service name"
@@ -939,7 +1154,7 @@ export const SalesPage: React.FC<SalesPageProps> = ({
                     type="number"
                     min={0.001}
                     step="0.001"
-                    required
+                    required={saleCart.length === 0}
                     value={quantity}
                     onChange={(e) => setQuantity(e.target.value)}
                     className="mt-1.5 w-full rounded-lg border border-[#E3DDD0] bg-white px-3 py-2 text-[13px] tabular-nums text-[#23281E] focus:border-[#B89260] focus:outline-none"
@@ -977,6 +1192,26 @@ export const SalesPage: React.FC<SalesPageProps> = ({
                 </div>}
               </div>
 
+              {!editingSale && <div className="rounded-xl border border-[#E6E0D3] bg-[#F8F5EE] p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[12.5px] font-semibold text-[#2C3327]">Order items</div>
+                    <div className="text-[11px] text-[#7D8075]">{saleCart.length} {saleCart.length === 1 ? 'item added' : 'items added'}</div>
+                  </div>
+                  <button type="button" onClick={() => {
+                  if (!itemName.trim()) { setSubmitError('Enter an item name before adding it to the order.'); return; }
+                  setSaleCart((current) => [...current, { inventoryItemId: selectedInventoryId || undefined, itemName: itemName.trim(), sku: sku.trim() || undefined, quantity: Math.max(0.001, Number(quantity) || 0.001), unitPrice: Math.max(0, Number(unitPrice) || 0), unitSold: inventory.find((item) => item.id === selectedInventoryId)?.sellingUnit ?? inventory.find((item) => item.id === selectedInventoryId)?.baseUnit ?? 'pc' }]);
+                  setSelectedInventoryId(''); setItemName(''); setSku(''); setQuantity('1'); setUnitPrice('0.00'); setSubmitError('');
+                }} className="rounded-lg border border-[#DDD6C7] bg-white px-3 py-2 text-xs font-medium text-[#2C3327] hover:bg-[#EFEAE0]">Add current item</button>
+                </div>
+                {saleCart.length > 0 && <div className="mt-3 divide-y divide-[#E6E0D3] rounded-lg border border-[#E6E0D3] bg-white px-3">
+                  {saleCart.map((line, index) => <div key={`${line.inventoryItemId ?? line.itemName}-${index}`} className="flex items-center justify-between gap-3 py-2.5 text-xs">
+                    <div className="min-w-0"><div className="truncate font-medium text-[#2C3327]">{line.itemName}</div><div className="mt-0.5 text-[11px] text-[#7D8075]">{line.quantity} × {formatCurrency(line.unitPrice)}</div></div>
+                    <div className="flex shrink-0 items-center gap-3"><span className="font-semibold tabular-nums text-[#23281E]">{formatCurrency(line.quantity * line.unitPrice)}</span><button type="button" aria-label={`Remove ${line.itemName}`} onClick={() => setSaleCart((current) => current.filter((_, i) => i !== index))} className="rounded-md px-1.5 py-1 text-[#8C3A2B] hover:bg-[#F9ECE9]">Remove</button></div>
+                  </div>)}
+                </div>}
+              </div>}
+
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <label className="block text-[11.5px] font-semibold text-[#55584F]">Discount ({getCurrencySymbol()})</label>
@@ -988,7 +1223,7 @@ export const SalesPage: React.FC<SalesPageProps> = ({
                 </div>
               </div>
 
-              {!editingSale && selectedInventoryId && status !== 'Refunded' && (
+              {!editingSale && (selectedInventoryId || saleCart.some((line) => line.inventoryItemId)) && status !== 'Refunded' && (
                 <label className="flex items-center gap-2.5 rounded-lg border border-[#E6E0D3] bg-[#F8F5EE] px-3.5 py-2.5 text-[12.5px] text-[#23281E]">
                   <input
                     type="checkbox"
@@ -1015,12 +1250,12 @@ export const SalesPage: React.FC<SalesPageProps> = ({
 
               {submitError && <p role="alert" className="rounded-lg border border-[#E8C9C3] bg-[#F9ECE9] px-3 py-2 text-[12px] text-[#8C3A2B]">{submitError}</p>}
 
-              <div className="flex items-center justify-between border-t border-[#EFEAE0] pt-4">
-                <div className="text-[12.5px] text-[#6E7166]">
-                  Order Total:{' '}
-                  <strong className="text-[14px] text-[#23281E] tabular-nums">
-                    {formatCurrency(Math.max(0, (parseFloat(quantity) || 0) * (parseFloat(unitPrice) || 0) - (parseFloat(discountAmount) || 0)))}
-                  </strong>
+              <div className="sticky bottom-0 -mx-5 flex flex-wrap items-center justify-between gap-3 border-t border-[#E6E0D3] bg-[#FCFBF8] px-5 pb-1 pt-3 sm:-mx-6 sm:px-6">
+                <div>
+                  <div className="text-[11px] text-[#7D8075]">{saleCart.length + (itemName.trim() ? 1 : 0)} {(saleCart.length + (itemName.trim() ? 1 : 0)) === 1 ? 'item' : 'items'} in this order</div>
+                  <div className="text-[12.5px] text-[#6E7166]">
+                    Order total <strong className="ml-1 text-[15px] text-[#23281E] tabular-nums">{formatCurrency(orderTotal)}</strong>
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-2.5">
@@ -1048,9 +1283,9 @@ export const SalesPage: React.FC<SalesPageProps> = ({
       {confirmDeleteId && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1B1F17]/50 p-4 backdrop-blur-[1px]">
           <div className="w-full max-w-sm rounded-2xl border border-[#E6E0D3] bg-[#FCFBF8] p-6 shadow-xl">
-            <h3 className="font-serif text-[18px] font-semibold text-[#23281E]">Void Sale?</h3>
+            <h3 className="font-serif text-[18px] font-semibold text-[#23281E]">Void Sale Order?</h3>
             <p className="mt-2 text-[13px] text-[#6E7166]">
-              The sale will be marked void and any deducted inventory will be returned.
+              The order will be marked void and any deducted inventory for its items will be returned.
             </p>
             {deleteError && <p role="alert" className="mt-3 rounded-lg border border-[#E8C9C3] bg-[#F9ECE9] px-3 py-2 text-[12px] text-[#8C3A2B]">{deleteError}</p>}
             <div className="mt-5 flex justify-end gap-2.5">
@@ -1072,6 +1307,70 @@ export const SalesPage: React.FC<SalesPageProps> = ({
           </div>
         </div>
       )}
+
+      <NotebookImportModal
+        preview={notebookPreview}
+        result={notebookResult}
+        importing={importingNotebook}
+        error={notebookImportError}
+        onCancel={() => {
+          setNotebookPreview(null);
+          setNotebookImportError(null);
+        }}
+        onConfirm={() => void confirmNotebookImport()}
+        onDone={finishNotebookImport}
+      />
+
+      <QrScannerModal
+        open={qrOpen}
+        contextTitle="Sales QR Scanner"
+        helperText="Scan an order number to open a sale, or scan an item SKU to record a new sale."
+        placeholder="e.g., POS-1001 or SKU"
+        suggestions={
+          sales.length > 0
+            ? sales.slice(0, 4).map((s) => ({ code: s.orderNumber, label: s.customerName }))
+            : inventory.slice(0, 4).map((i) => ({ code: i.sku, label: i.name }))
+        }
+        onClose={() => setQrOpen(false)}
+        onScanCode={(code) => {
+          const candidates = extractScanCandidates(code);
+          const lowerCandidates = candidates.map((c) => c.toLowerCase());
+          const matchedSale = sales.find((s) =>
+            lowerCandidates.some(
+              (c) => s.orderNumber.toLowerCase() === c || s.id.toLowerCase() === c
+            )
+          );
+          if (matchedSale) {
+            setSearch(matchedSale.orderNumber);
+            openEditModal(matchedSale);
+            return {
+              ok: true,
+              message: `Opened sale ${matchedSale.orderNumber} (${matchedSale.customerName}).`,
+              autoClose: true,
+            };
+          }
+
+          const match = findInventoryByScan(inventory, code);
+          if (match) {
+            const matchedItem = match.item;
+            openAddModal();
+            setSelectedInventoryId(matchedItem.id);
+            setItemName(matchedItem.name);
+            setSku(matchedItem.sku);
+            setUnitPrice(String(getItemRetailPrice(matchedItem)));
+            return {
+              ok: true,
+              message: `Loaded ${matchedItem.name} (${matchedItem.sku}) into New Sale.`,
+              autoClose: true,
+            };
+          }
+
+          return {
+            ok: false,
+            message: `No sale order or inventory SKU found matching "${code.trim()}".`,
+          };
+        }}
+      />
     </div>
   );
 };

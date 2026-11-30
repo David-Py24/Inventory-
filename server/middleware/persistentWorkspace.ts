@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import { getSupabaseConnection } from '../db/supabaseClient.js';
-import { readWorkspaceSnapshot, restoreWorkspaceSnapshot } from '../db/backupSnapshot.js';
+import { readPersistentWorkspacePayload, restoreWorkspaceSnapshot } from '../db/backupSnapshot.js';
 
 interface DeferredResponse {
   body: unknown;
@@ -110,7 +110,7 @@ export function persistentWorkspaceMiddleware(
 
       const isMutation = !['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase());
       if (isMutation && pending.status >= 200 && pending.status < 400) {
-        const { snapshot } = readWorkspaceSnapshot();
+        const snapshot = readPersistentWorkspacePayload();
         await transaction`
           INSERT INTO web_workspace_state (workspace_id, payload, updated_at)
           VALUES (${workspaceId}, ${JSON.stringify(snapshot)}::jsonb, now())

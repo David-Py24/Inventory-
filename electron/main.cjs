@@ -25,6 +25,7 @@ function createWindow(rendererUrl) {
     minHeight: 640,
     icon: path.join(appRoot, app.isPackaged ? 'dist/app-icon.png' : 'public/app-icon.png'),
     webPreferences: {
+      preload: path.join(appRoot, 'electron/preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,

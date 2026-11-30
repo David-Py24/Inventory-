@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { PageGuideButton } from '../components/PageGuideButton';
 import { Check, Cloud, CloudUpload, Download, RotateCcw, Upload } from 'lucide-react';
 import { BusinessType, CurrencyCode, InventoryFieldKey, SalesFieldKey, ShortcutAction, TimeframeKey, WorkspaceSettings } from '../types';
-import { api, type WorkspaceSnapshot } from '../api/client';
+import { api, isWebRuntime, type HostedWorkspaceMergePreview, type WorkspaceSnapshot } from '../api/client';
 import { CURRENCY_OPTIONS } from '../utils/format';
 import {
   DEFAULT_INVENTORY_COLUMN_LABELS,
@@ -45,13 +46,18 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     message: string;
   } | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
-  const [cloudBusy, setCloudBusy] = useState<'push' | null>(null);
+  const [cloudBusy, setCloudBusy] = useState<'push' | 'merge' | null>(null);
   const [backupPreview, setBackupPreview] = useState<{
     snapshot: WorkspaceSnapshot;
     localCounts: Record<string, number>;
     cloudCounts: Record<string, number>;
     cloudHasData: boolean;
     backedUpAt: string | null;
+  } | null>(null);
+  const [mergePreview, setMergePreview] = useState<{
+    snapshot: WorkspaceSnapshot;
+    result: HostedWorkspaceMergePreview;
+    direction: 'to-hosted' | 'to-desktop';
   } | null>(null);
   const [cloudApiUrl, setCloudApiUrl] = useState(() => {
     try {
@@ -80,7 +86,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     setCloudBusy('push');
     setCloudNotice(null);
     try {
-      if (!/^https:\/\//i.test(cloudApiUrl) && !/^http:\/\/localhost(?::\d+)?$/i.test(cloudApiUrl)) {
+      if (!/^https:\/\//i.test(cloudApiUrl) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(cloudApiUrl)) {
         throw new Error('Enter the hosted HTTPS backup API URL.');
       }
       if (!cloudAccessToken.trim()) throw new Error('Enter the backup access token provided by the administrator.');
@@ -117,6 +123,79 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     } finally {
       setCloudBusy(null);
       setBackupPreview(null);
+    }
+  };
+
+  const handleHostedMergePreview = async () => {
+    setCloudBusy('merge');
+    setCloudNotice(null);
+    try {
+      if (!/^https:\/\//i.test(cloudApiUrl) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(cloudApiUrl)) {
+        throw new Error('Enter the hosted HTTPS API URL.');
+      }
+      if (!cloudAccessToken.trim()) throw new Error('Enter the backup access token provided by the administrator.');
+      const local = await api.getLocalBackupSnapshot();
+      const result = await api.previewHostedWorkspaceMerge(
+        cloudApiUrl,
+        cloudAccessToken.trim(),
+        local.snapshot
+      );
+      setMergePreview({ snapshot: local.snapshot, result, direction: 'to-hosted' });
+    } catch (err) {
+      setCloudNotice({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Could not review the hosted workspace merge.',
+      });
+    } finally {
+      setCloudBusy(null);
+    }
+  };
+
+  const handleDesktopMergePreview = async () => {
+    setCloudBusy('merge');
+    setCloudNotice(null);
+    try {
+      if (!/^https:\/\//i.test(cloudApiUrl) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(cloudApiUrl)) {
+        throw new Error('Enter the hosted HTTPS API URL.');
+      }
+      if (!cloudAccessToken.trim()) throw new Error('Enter the backup access token provided by the administrator.');
+      const hosted = await api.getHostedWorkspaceSnapshot(cloudApiUrl, cloudAccessToken.trim());
+      const result = await api.previewLocalWorkspaceMerge(hosted.snapshot);
+      setMergePreview({ snapshot: hosted.snapshot, result, direction: 'to-desktop' });
+    } catch (err) {
+      setCloudNotice({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Could not review the hosted workspace import.',
+      });
+    } finally {
+      setCloudBusy(null);
+    }
+  };
+
+  const confirmHostedMerge = async () => {
+    setCloudBusy('merge');
+    setCloudNotice(null);
+    try {
+      if (!mergePreview) throw new Error('Review the import preview before merging.');
+      const result = mergePreview.direction === 'to-hosted'
+        ? await api.mergeHostedWorkspace(cloudApiUrl, cloudAccessToken.trim(), mergePreview.snapshot)
+        : await api.mergeIntoLocalWorkspace(mergePreview.snapshot);
+      const totalAdded = Object.values(result.addedCounts).reduce((sum, count) => sum + count, 0);
+      setCloudNotice({
+        type: 'success',
+        message: `${mergePreview.direction === 'to-hosted' ? 'Hosted' : 'Desktop'} workspace merge completed. Added ${totalAdded} records; existing records were preserved.`,
+      });
+      if (mergePreview.direction === 'to-desktop') {
+        window.setTimeout(() => window.location.reload(), 1200);
+      }
+    } catch (err) {
+      setCloudNotice({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Hosted workspace merge failed.',
+      });
+    } finally {
+      setCloudBusy(null);
+      setMergePreview(null);
     }
   };
 
@@ -192,9 +271,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         {/* Fixed/Sticky Settings Left Sidebar */}
         <aside className="w-full shrink-0 lg:sticky lg:top-7 lg:w-[200px]">
           <div className="mb-4">
-            <h1 className="font-serif text-[24px] sm:text-[26px] font-semibold tracking-tight text-[#23281E]">
-              Settings
-            </h1>
+            <div className="flex items-center gap-2.5">
+              <h1 className="font-serif text-[24px] sm:text-[26px] font-semibold tracking-tight text-[#23281E]">
+                Settings
+              </h1>
+              <PageGuideButton pageId="settings" />
+            </div>
             <p className="mt-0.5 text-[12.5px] text-[#6E7166]">Workspace preferences</p>
           </div>
 
@@ -649,6 +731,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 )}
               </section>
 
+              {!isWebRuntime && (
               <section className="rounded-xl border border-[#E6E0D3] bg-[#FCFBF8] p-5 sm:p-6">
                 <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#EFEAE0] pb-3.5 mb-4">
                   <div>
@@ -666,11 +749,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 <div className="mb-4 grid gap-3 sm:grid-cols-2">
                   <label className="text-[12px] font-medium text-[#6E7166]">
                     Hosted backup API URL
-                    <input value={cloudApiUrl} onChange={(event) => { setCloudApiUrl(event.target.value); setBackupPreview(null); }} placeholder="https://your-project.vercel.app" spellCheck={false} autoComplete="url" className="mt-1 w-full rounded-lg border border-[#DDD6C7] bg-white px-3 py-2 text-[13px] text-[#23281E] outline-none focus:border-[#9E825E]" />
+                    <input value={cloudApiUrl} onChange={(event) => { setCloudApiUrl(event.target.value); setBackupPreview(null); setMergePreview(null); }} placeholder="https://your-project.vercel.app" spellCheck={false} autoComplete="url" className="mt-1 w-full rounded-lg border border-[#DDD6C7] bg-white px-3 py-2 text-[13px] text-[#23281E] outline-none focus:border-[#9E825E]" />
                   </label>
                   <label className="text-[12px] font-medium text-[#6E7166]">
                     Backup access token
-                    <input type="password" value={cloudAccessToken} onChange={(event) => { setCloudAccessToken(event.target.value); setBackupPreview(null); }} placeholder="Provided by the administrator" autoComplete="new-password" className="mt-1 w-full rounded-lg border border-[#DDD6C7] bg-white px-3 py-2 text-[13px] text-[#23281E] outline-none focus:border-[#9E825E]" />
+                    <input type="password" value={cloudAccessToken} onChange={(event) => { setCloudAccessToken(event.target.value); setBackupPreview(null); setMergePreview(null); }} placeholder="Provided by the administrator" autoComplete="new-password" className="mt-1 w-full rounded-lg border border-[#DDD6C7] bg-white px-3 py-2 text-[13px] text-[#23281E] outline-none focus:border-[#9E825E]" />
                     <span className="mt-1 block text-[10.5px] font-normal">Token is kept in memory only while this page is open.</span>
                   </label>
                 </div>
@@ -693,6 +776,26 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   >
                     <CloudUpload className="h-3.5 w-3.5" />
                     <span>{cloudBusy === 'push' ? 'Reviewing…' : 'Review cloud backup'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={cloudBusy !== null || !isOnline}
+                    onClick={handleHostedMergePreview}
+                    title={!isOnline ? 'No internet connection. Hosted workspace import disabled.' : undefined}
+                    className="inline-flex items-center gap-2 rounded-lg border border-[#9E825E] bg-white px-3.5 py-2 text-[12.5px] font-medium text-[#2C3327] hover:bg-[#F8F5EE] disabled:opacity-50 transition-colors"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>{cloudBusy === 'merge' ? 'Checking…' : 'Review web workspace import'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={cloudBusy !== null || !isOnline}
+                    onClick={handleDesktopMergePreview}
+                    title={!isOnline ? 'No internet connection. Hosted workspace import disabled.' : undefined}
+                    className="inline-flex items-center gap-2 rounded-lg border border-[#9E825E] bg-white px-3.5 py-2 text-[12.5px] font-medium text-[#2C3327] hover:bg-[#F8F5EE] disabled:opacity-50 transition-colors"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>{cloudBusy === 'merge' ? 'Checking…' : 'Review hosted data on this desktop'}</span>
                   </button>
                 </div>
 
@@ -733,6 +836,55 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   </div>
                 )}
 
+                {mergePreview && (
+                  <div className="mt-4 rounded-lg border border-[#D8C8A9] bg-[#F8F5EE] p-4">
+                    <h4 className="text-[13px] font-semibold text-[#23281E]">
+                      Review import into {mergePreview.direction === 'to-hosted' ? 'web' : 'desktop'} workspace
+                    </h4>
+                    <p className="mt-1 text-[12px] leading-5 text-[#6E7166]">
+                      This is a one-time, additive import. New records are added, identical records are skipped, and conflicting records stop the entire merge. Existing records are never overwritten. The destination workspace settings are kept. A pre-merge cloud backup is retained when importing to web. This does not turn on automatic syncing.
+                    </p>
+                    {mergePreview.result.conflictCount > 0 && (
+                      <div className="mt-3 rounded border border-[#E5C9C5] bg-[#FDF7F6] px-3 py-2 text-[12px] text-[#9B3B2B]">
+                        Import blocked: {mergePreview.result.conflictCount} conflict{mergePreview.result.conflictCount === 1 ? '' : 's'} found. No {mergePreview.direction === 'to-hosted' ? 'hosted' : 'desktop'} data was changed.
+                        <ul className="mt-1 list-disc pl-5">
+                          {mergePreview.result.conflicts.slice(0, 5).map((conflict, index) => (
+                            <li key={`${conflict.table}-${conflict.id}-${index}`}>
+                              {conflict.table} · {conflict.reason.replaceAll('-', ' ')}
+                            </li>
+                          ))}
+                        </ul>
+                        {mergePreview.result.conflictCount > mergePreview.result.conflicts.length && (
+                          <span className="mt-1 block">More conflicts were omitted from this preview.</span>
+                        )}
+                      </div>
+                    )}
+                    <div className="mt-3 grid grid-cols-2 gap-2 text-[11.5px] text-[#6E7166] sm:grid-cols-3">
+                      {Object.entries(mergePreview.result.incomingCounts).map(([key, count]) => (
+                        <div key={key} className="rounded border border-[#E6E0D3] bg-white px-2.5 py-2">
+                          <span className="block capitalize">{key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)}</span>
+                          <span className="font-semibold text-[#23281E]">
+                            Add {mergePreview.result.addedCounts[key] ?? 0} · Keep {mergePreview.result.existingCounts[key] ?? 0} · Same {mergePreview.result.identicalCounts[key] ?? 0}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="mt-3 flex flex-wrap justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setMergePreview(null)}
+                        className="rounded-lg border border-[#DDD6C7] px-3 py-2 text-[12px] text-[#2C3327] hover:bg-white"
+                      >Cancel</button>
+                      <button
+                        type="button"
+                        disabled={cloudBusy !== null || !isOnline || !mergePreview.result.canMerge}
+                        onClick={confirmHostedMerge}
+                        className="rounded-lg bg-[#2C3327] px-3 py-2 text-[12px] font-medium text-white hover:bg-[#3A4333] disabled:opacity-50"
+                      >{cloudBusy === 'merge' ? 'Merging…' : `Merge into ${mergePreview.direction === 'to-hosted' ? 'web' : 'desktop'} workspace`}</button>
+                    </div>
+                  </div>
+                )}
+
                 {cloudNotice && (
                   <div
                     className={`mt-3 rounded-lg border px-3 py-2 text-[12.5px] ${
@@ -745,6 +897,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   </div>
                 )}
               </section>
+              )}
 
               <section className="rounded-xl border border-[#E5C9C5] bg-[#FCFBF8] p-5 sm:p-6">
                 <div className="border-b border-[#EFEAE0] pb-3.5 mb-4">

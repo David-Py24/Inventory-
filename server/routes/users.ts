@@ -224,7 +224,59 @@ usersRouter.post('/login', async (req, res, next) => {
     let found = findLocalUserByIdentifier(loginId);
     let syncedFromCloud = false;
 
-    if (!found) {
+    if (process.env.VERCEL) {
+      const { db: cloudDb } = getSupabaseConnection();
+      const [cloudUser] = await cloudDb
+        .select()
+        .from(pgUsers)
+        .where(or(eq(pgUsers.email, loginId), eq(pgUsers.username, loginId)));
+      if (cloudUser) {
+        const ok = await bcrypt.compare(String(password), cloudUser.passwordHash);
+        if (!ok) throw new HttpError(401, 'invalid credentials');
+        if (cloudUser.status !== 'Active') throw new HttpError(403, 'account suspended');
+
+        const localById = sqlite.prepare('SELECT * FROM users WHERE id = ?').get(cloudUser.id) as unknown as SqliteUserRow | undefined;
+        if (found && found.id !== cloudUser.id) {
+          throw new HttpError(409, 'account identity conflicts with this workspace');
+        }
+        if (localById) {
+          sqlite.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(cloudUser.passwordHash, cloudUser.id);
+        } else {
+          const identityCollision = sqlite.prepare(
+            `SELECT id FROM users
+             WHERE (email IS NOT NULL AND lower(email) = lower(?))
+                OR (username IS NOT NULL AND lower(username) = lower(?))
+             LIMIT 1`
+          ).get(cloudUser.email ?? '', cloudUser.username ?? '') as { id: string } | undefined;
+          if (identityCollision) throw new HttpError(409, 'account identity conflicts with this workspace');
+          sqlite.prepare(
+            `INSERT INTO users (id, name, username, email, password_hash, role, department, job_title, phone, status, created_at, last_active)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ).run(
+            cloudUser.id,
+            cloudUser.name,
+            cloudUser.username,
+            cloudUser.email,
+            cloudUser.passwordHash,
+            cloudUser.role,
+            cloudUser.department,
+            cloudUser.jobTitle,
+            cloudUser.phone,
+            cloudUser.status,
+            cloudUser.createdAt.toISOString(),
+            cloudUser.lastActive?.toISOString() ?? null
+          );
+          syncedFromCloud = true;
+        }
+        found = sqlite.prepare('SELECT * FROM users WHERE id = ?').get(cloudUser.id) as unknown as SqliteUserRow;
+      } else {
+        if (!found) throw new HttpError(401, 'invalid credentials');
+        const ok = await bcrypt.compare(String(password), found.password_hash);
+        if (!ok) throw new HttpError(401, 'invalid credentials');
+        if (found.status !== 'Active') throw new HttpError(403, 'account suspended');
+        await upsertLocalUserToCloud(found);
+      }
+    } else if (!found) {
       const { db: cloudDb } = getSupabaseConnection();
       const [cloudUser] = await cloudDb
         .select()

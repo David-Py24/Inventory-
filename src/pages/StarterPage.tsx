@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ClipboardCopy, Minus, Plus, RefreshCw } from 'lucide-react';
 import { api } from '../api/client';
 import type { UtangCustomer } from '../types';
+import { usePrompt } from '../components/PromptDialog';
 
 type Product = {
   id: string;
@@ -41,6 +42,7 @@ function expiryBadge(days: number): { label: string; className: string } {
 }
 
 export const StarterPage: React.FC = () => {
+  const { showAlert } = usePrompt();
   const [tab, setTab] = useState<Tab>('lowstock');
   const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
   const [batches] = useState<Batch[]>(INITIAL_BATCHES);
@@ -97,7 +99,11 @@ export const StarterPage: React.FC = () => {
       const updated = await api.adjustInventoryQuantity(id, delta);
       setProducts((prev) => prev.map((p) => p.id === id ? { ...p, currentQty: updated.quantity } : p));
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : 'Could not update stock');
+      await showAlert({
+        title: 'Stock update failed',
+        message: error instanceof Error ? error.message : 'Could not update stock',
+        tone: 'error',
+      });
     }
   };
 
@@ -111,7 +117,11 @@ export const StarterPage: React.FC = () => {
       const result = await api.postUtangTransaction(customer.id, delta > 0 ? 'CREDIT' : 'PAYMENT', Math.abs(delta));
       setCustomers((prev) => prev.map((c) => c.id === customer.id ? result.customer : c));
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : 'Could not update the utang ledger');
+      await showAlert({
+        title: 'Utang ledger update failed',
+        message: error instanceof Error ? error.message : 'Could not update the utang ledger',
+        tone: 'error',
+      });
     }
   };
 
@@ -130,7 +140,11 @@ export const StarterPage: React.FC = () => {
       setNewCustomerLimit('500');
       setCustomerFormOpen(false);
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : 'Could not create customer');
+      await showAlert({
+        title: 'Could not create customer',
+        message: error instanceof Error ? error.message : 'Could not create customer',
+        tone: 'error',
+      });
     }
   };
 

@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { PageGuideButton } from '../components/PageGuideButton';
+import { HeaderMoreMenu } from '../components/HeaderMoreMenu';
 import {
   ArrowUpDown,
   Download,
@@ -6,15 +8,22 @@ import {
   Package,
   Pencil,
   Plus,
+  QrCode,
   Search,
   Trash2,
   X,
   Settings2,
 } from 'lucide-react';
 import { InventoryCategory, InventoryColumnLabels, InventoryFieldKey, InventoryItem, InventoryStatus, ShortcutAction, WorkspaceSettings } from '../types';
+import { api } from '../api/client';
 import { downloadCsv, formatCurrency, formatNumber, getCurrencySymbol } from '../utils/format';
 import { resolveInventoryColumnLabels } from '../utils/inventoryColumns';
 import { StarterPage } from './StarterPage';
+import { usePrompt } from '../components/PromptDialog';
+import { QrScannerModal } from '../components/QrScannerModal';
+import { ProductQrModal } from '../components/ProductQrModal';
+import { extractScanCandidates, findInventoryByScan } from '../utils/qrCode';
+import QRCode from 'qrcode';
 
 interface InventoryPageProps {
   items: InventoryItem[];
@@ -26,6 +35,8 @@ interface InventoryPageProps {
   onUpdateItem: (item: InventoryItem) => void;
   onDeleteItem: (id: string) => void;
   onAdjustQuantity: (id: string, delta: number) => void;
+  onReceiveStock: (id: string, quantity: number, unitCost: number, supplier: string) => Promise<void>;
+  onReceiveRestock: (supplier: string, items: Array<{ inventoryItemId: string; quantity: number; unitCost: number }>) => Promise<string>;
   onBreakPack: (parentId: string, childId: string, parentQty: number) => Promise<void>;
   fieldVisibility?: Partial<Record<InventoryFieldKey, boolean>>;
   keyboardShortcuts?: Partial<Record<ShortcutAction, string>>;
@@ -67,12 +78,15 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
   onUpdateItem,
   onDeleteItem,
   onAdjustQuantity,
+  onReceiveStock,
+  onReceiveRestock,
   onBreakPack,
   fieldVisibility = {},
   keyboardShortcuts = {},
   onSaveSettings,
   settings,
 }) => {
+  const { showAlert, showPrompt } = usePrompt();
   const labels = resolveInventoryColumnLabels(columnLabels);
   const [view, setView] = useState<'inventory' | 'starter'>('inventory');
   const [search, setSearch] = useState('');
@@ -103,6 +117,15 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkCategory, setBulkCategory] = useState<InventoryCategory>('General');
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [movementItem, setMovementItem] = useState<InventoryItem | null>(null);
+  const [movementRows, setMovementRows] = useState<Array<{ id: string; type: string; quantityDelta: number; reason: string; createdAt: string; reference?: string }>>([]);
+  const [restockOpen, setRestockOpen] = useState(false);
+  const [restockSupplier, setRestockSupplier] = useState('');
+  const [restockLines, setRestockLines] = useState<Array<{ inventoryItemId: string; quantity: number; unitCost: number }>>([]);
+  const [restockBusy, setRestockBusy] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
+  const [qrLabelItem, setQrLabelItem] = useState<Pick<InventoryItem, 'id' | 'sku' | 'name' | 'unitCost' | 'unitPrice'> | null>(null);
+  const [qrLabelDataUrl, setQrLabelDataUrl] = useState('');
   const [visibleFields, setVisibleFields] = useState(fieldVisibility);
   const visible = (key: InventoryFieldKey) => visibleFields[key] !== false;
 
@@ -189,21 +212,78 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
   const breakPack = async (parent: InventoryItem) => {
     const child = items.find((candidate) => candidate.parentProductId === parent.id);
     if (!child) {
-      window.alert('Add a child product and link it to this bulk product first.');
+      await showAlert({
+        title: 'No linked child product',
+        message: 'Add a child product and link it to this bulk product first before opening a pack.',
+        tone: 'warning',
+      });
       return;
     }
-    const rawQty = window.prompt(`How many ${parent.baseUnit ?? 'units'} of ${parent.name} to open?`, '1');
+    const unitLabel = parent.baseUnit ?? 'units';
+    const rawQty = await showPrompt({
+      title: 'Break Bulk Pack',
+      message: `How many ${unitLabel} of ${parent.name} would you like to open?`,
+      label: `Quantity (${unitLabel})`,
+      defaultValue: '1',
+      inputType: 'number',
+      min: 0.01,
+      step: 'any',
+      confirmLabel: 'Convert Stock',
+      validate: (value) => {
+        const parsed = Number(value);
+        if (!Number.isFinite(parsed) || parsed <= 0) {
+          return 'Enter a quantity greater than zero.';
+        }
+        return null;
+      },
+    });
     if (rawQty === null) return;
     const parentQty = Number(rawQty);
-    if (!Number.isFinite(parentQty) || parentQty <= 0) {
-      window.alert('Enter a quantity greater than zero.');
-      return;
-    }
     try {
       await onBreakPack(parent.id, child.id, parentQty);
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : 'Could not convert stock');
+      await showAlert({
+        title: 'Could not convert stock',
+        message: error instanceof Error ? error.message : 'Could not convert stock',
+        tone: 'error',
+      });
     }
+  };
+
+  const receiveStock = async (item: InventoryItem) => {
+    const rawQty = window.prompt(`Quantity received for ${item.name}`, '1');
+    if (rawQty === null) return;
+    const quantity = Number(rawQty);
+    const rawCost = window.prompt('New unit cost', String(item.unitCost));
+    if (rawCost === null) return;
+    const unitCost = Number(rawCost);
+    const supplier = window.prompt('Supplier', item.supplier) ?? item.supplier;
+    try { await onReceiveStock(item.id, quantity, unitCost, supplier); }
+    catch (error) { window.alert(error instanceof Error ? error.message : 'Could not receive stock'); }
+  };
+
+  const showMovements = async (item: InventoryItem) => {
+    try { setMovementRows(await api.getInventoryMovements(item.id)); setMovementItem(item); }
+    catch (error) { window.alert(error instanceof Error ? error.message : 'Could not load stock history'); }
+  };
+
+  const openRestock = () => {
+    const low = items.filter((item) => item.quantity <= item.reorderPoint);
+    if (!low.length) { void showAlert({ title: 'Stock levels look good', message: 'There are no items at or below their reorder points.', tone: 'info' }); return; }
+    setRestockSupplier(low[0].supplier || '');
+    setRestockLines(low.map((item) => ({ inventoryItemId: item.id, quantity: Math.max(1, Math.ceil(item.reorderPoint * 2 - item.quantity)), unitCost: item.unitCost })));
+    setRestockOpen(true);
+  };
+
+  const submitRestock = async () => {
+    if (!restockSupplier.trim() || restockLines.length === 0) { await showAlert({ title: 'Supplier required', message: 'Enter a supplier and keep at least one item in the restock.', tone: 'warning' }); return; }
+    setRestockBusy(true);
+    try {
+      const receiptNumber = await onReceiveRestock(restockSupplier.trim(), restockLines);
+      setRestockOpen(false);
+      await showAlert({ title: 'Restock received', message: `${receiptNumber} was recorded and stock levels were updated.`, tone: 'success' });
+    } catch (error) { await showAlert({ title: 'Could not receive restock', message: error instanceof Error ? error.message : 'The restock could not be recorded.', tone: 'error' }); }
+    finally { setRestockBusy(false); }
   };
 
   const applyBulkCategory = async () => {
@@ -232,6 +312,34 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
     setConversionFactor('1');
     setModalOpen(true);
   };
+
+  const openAddModalWithSku = (prefillSku: string) => {
+    openAddModal();
+    setSku(prefillSku);
+  };
+
+  useEffect(() => {
+    const trimmed = sku.trim();
+    if (!modalOpen || !trimmed) {
+      setQrLabelDataUrl('');
+      return;
+    }
+    let cancelled = false;
+    void QRCode.toDataURL(trimmed, {
+      width: 140,
+      margin: 1,
+      color: { dark: '#23281E', light: '#FCFBF8' },
+    })
+      .then((url) => {
+        if (!cancelled) setQrLabelDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setQrLabelDataUrl('');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [modalOpen, sku]);
 
   const openEditModal = (item: InventoryItem) => {
     setEditingItem(item);
@@ -353,19 +461,42 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
   return (
     <div className="space-y-4 sm:space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <h1 className="font-serif text-[24px] sm:text-[26px] font-semibold tracking-tight text-[#23281E]">
-          Inventory
-        </h1>
-
         <div className="flex items-center gap-2.5">
+          <h1 className="font-serif text-[24px] sm:text-[26px] font-semibold tracking-tight text-[#23281E]">
+            Inventory
+          </h1>
+          <PageGuideButton pageId="inventory" />
+        </div>
+
+        <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={handleExportCsv}
-            className="inline-flex items-center gap-2 rounded-lg border border-[#DDD6C7] bg-[#FCFBF8] px-3.5 py-2 text-[12.5px] font-medium text-[#2C3327] hover:bg-[#EFEAE0] transition-colors whitespace-nowrap shrink-0"
+            onClick={() => setQrOpen(true)}
+            title="Scan QR Code"
+            aria-label="Scan QR Code"
+            className="inline-flex items-center gap-2 rounded-lg border border-[#DDD6C7] bg-[#FCFBF8] px-3 py-2 text-[12.5px] font-medium text-[#2C3327] hover:bg-[#EFEAE0] transition-colors whitespace-nowrap shrink-0"
           >
-            <Download className="h-3.5 w-3.5 text-[#6E7166]" />
-            <span>Export CSV</span>
+            <QrCode className="h-3.5 w-3.5 text-[#9B7849]" />
+            <span>Scan QR</span>
           </button>
+          <HeaderMoreMenu
+            ariaLabel="More inventory actions"
+            items={[
+              {
+                id: 'restock',
+                label: 'Prepare restock',
+                icon: <Package className="h-3.5 w-3.5 text-[#9B7849]" />,
+                onClick: openRestock,
+              },
+              {
+                id: 'export-csv',
+                label: 'Export CSV',
+                icon: <Download className="h-3.5 w-3.5 text-[#6E7166]" />,
+                onClick: handleExportCsv,
+                dividerBefore: true,
+              },
+            ]}
+          />
           <button
             type="button"
             onClick={openAddModal}
@@ -448,8 +579,8 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
               ))}
             </select>
             <div className="relative">
-              <button type="button" onClick={() => setSettingsOpen((open) => !open)} aria-label="Inventory display settings" className="inline-flex items-center gap-2 rounded-lg border border-[#DDD6C7] bg-white px-3 py-2 text-[12.5px] font-medium text-[#2C3327]"><Settings2 className="h-4 w-4"/><span className="hidden sm:inline">View</span></button>
-              {settingsOpen && <div className="absolute right-0 z-20 mt-2 w-56 rounded-lg border border-[#E3DDD0] bg-white p-3 shadow-lg"><div className="mb-2 text-xs font-semibold">Show fields</div>{(['sku','name','category','location','supplier','quantity','unitCost'] as InventoryFieldKey[]).map((key) => <label key={key} className="flex items-center gap-2 py-1 text-xs capitalize"><input type="checkbox" checked={visible(key)} onChange={(e) => saveFieldVisibility(key, e.target.checked)}/>{key.replace(/[A-Z]/g, (m) => ` ${m.toLowerCase()}`)}</label>)}</div>}
+              <button type="button" onClick={() => setSettingsOpen((open) => !open)} aria-label="Inventory display settings" className="inline-flex items-center gap-2 rounded-lg border border-[#DDD6C7] bg-white px-3 py-2 text-[12.5px] font-medium text-[#2C3327]"><Settings2 className="h-4 w-4" /><span className="hidden sm:inline">View</span></button>
+              {settingsOpen && <div className="absolute right-0 z-20 mt-2 w-56 rounded-lg border border-[#E3DDD0] bg-white p-3 shadow-lg"><div className="mb-2 text-xs font-semibold">Show fields</div>{(['sku', 'name', 'category', 'location', 'supplier', 'quantity', 'unitCost'] as InventoryFieldKey[]).map((key) => <label key={key} className="flex items-center gap-2 py-1 text-xs capitalize"><input type="checkbox" checked={visible(key)} onChange={(e) => saveFieldVisibility(key, e.target.checked)} />{key.replace(/[A-Z]/g, (m) => ` ${m.toLowerCase()}`)}</label>)}</div>}
             </div>
             <button
               type="button"
@@ -473,11 +604,10 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
                   key={status}
                   type="button"
                   onClick={() => setStatusFilter(status)}
-                  className={`rounded-md px-2.5 sm:px-3 py-1.5 text-[12px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    active
-                      ? 'bg-[#FCFBF8] text-[#23281E] shadow-xs'
-                      : 'text-[#6E7166] hover:text-[#23281E]'
-                  }`}
+                  className={`rounded-md px-2.5 sm:px-3 py-1.5 text-[12px] font-medium transition-colors whitespace-nowrap shrink-0 ${active
+                    ? 'bg-[#FCFBF8] text-[#23281E] shadow-xs'
+                    : 'text-[#6E7166] hover:text-[#23281E]'
+                    }`}
                 >
                   {status}
                 </button>
@@ -544,7 +674,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
                   <div key={item.id} className="p-4 space-y-3">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <input className="mr-2" aria-label={`Select ${item.name}`} type="checkbox" checked={selectedIds.includes(item.id)} onChange={(e) => setSelectedIds((ids) => e.target.checked ? [...ids, item.id] : ids.filter((id) => id !== item.id))}/>
+                        <input className="mr-2" aria-label={`Select ${item.name}`} type="checkbox" checked={selectedIds.includes(item.id)} onChange={(e) => setSelectedIds((ids) => e.target.checked ? [...ids, item.id] : ids.filter((id) => id !== item.id))} />
                         {visible('sku') && <div className="font-mono text-[11.5px] text-[#6E7166]">{item.sku}</div>}
                         {visible('name') && <div className="mt-0.5 text-[14px] font-semibold text-[#23281E] leading-snug">
                           {item.name}
@@ -562,6 +692,10 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
                     {enableUnitConversions && items.some((candidate) => candidate.parentProductId === item.id) && (
                       <button type="button" onClick={() => breakPack(item)} className="rounded-lg border border-[#DDD6C7] bg-white px-3 py-1.5 text-[11.5px] font-medium text-[#2C3327]">Break pack into child units</button>
                     )}
+                    <div className="flex gap-2">
+                      <button type="button" onClick={() => void receiveStock(item)} className="rounded-lg border border-[#DDD6C7] bg-white px-3 py-1.5 text-[11.5px] font-medium text-[#2C3327]">Receive stock</button>
+                      <button type="button" onClick={() => void showMovements(item)} className="rounded-lg border border-[#DDD6C7] bg-white px-3 py-1.5 text-[11.5px] font-medium text-[#2C3327]">Stock history</button>
+                    </div>
 
                     <div className="flex items-center justify-between pt-1 gap-3">
                       <div className="flex items-center gap-2">
@@ -622,6 +756,14 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
                         <>
                           <button
                             type="button"
+                            onClick={() => setQrLabelItem(item)}
+                            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] font-medium text-[#9B7849] hover:bg-[#EFEAE0]"
+                          >
+                            <QrCode className="h-3.5 w-3.5" />
+                            <span>QR</span>
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => openEditModal(item)}
                             className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] font-medium text-[#4B4E44] hover:bg-[#EFEAE0]"
                           >
@@ -648,7 +790,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
               <table className="w-full border-collapse text-left">
                 <thead>
                   <tr className="border-b border-[#E6E0D3] bg-[#F8F5EE] text-[11.5px] font-semibold text-[#5C6055]">
-                    <th className="py-3 pl-5 pr-3 whitespace-nowrap"><input aria-label="Select all visible inventory" type="checkbox" checked={filteredItems.length > 0 && filteredItems.every((item) => selectedIds.includes(item.id))} onChange={(e) => setSelectedIds(e.target.checked ? filteredItems.map((item) => item.id) : [])}/></th>
+                    <th className="py-3 pl-5 pr-3 whitespace-nowrap"><input aria-label="Select all visible inventory" type="checkbox" checked={filteredItems.length > 0 && filteredItems.every((item) => selectedIds.includes(item.id))} onChange={(e) => setSelectedIds(e.target.checked ? filteredItems.map((item) => item.id) : [])} /></th>
                     {visible('sku') && <th className="py-3 pl-5 pr-3 whitespace-nowrap">
                       <button
                         type="button"
@@ -733,7 +875,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
 
                     return (
                       <tr key={item.id} className="hover:bg-[#F8F5EE]/70 transition-colors">
-                        <td className="py-3 pl-5 pr-3"><input aria-label={`Select ${item.name}`} type="checkbox" checked={selectedIds.includes(item.id)} onChange={(e) => setSelectedIds((ids) => e.target.checked ? [...ids, item.id] : ids.filter((id) => id !== item.id))}/></td>
+                        <td className="py-3 pl-5 pr-3"><input aria-label={`Select ${item.name}`} type="checkbox" checked={selectedIds.includes(item.id)} onChange={(e) => setSelectedIds((ids) => e.target.checked ? [...ids, item.id] : ids.filter((id) => id !== item.id))} /></td>
                         {visible('sku') && <td className="py-3 pl-5 pr-3 font-mono text-[12px] text-[#4B4E44] whitespace-nowrap">
                           {item.sku}
                         </td>}
@@ -806,6 +948,9 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
                             </div>
                           ) : (
                             <div className="inline-flex items-center gap-1">
+                              <button type="button" onClick={() => setQrLabelItem(item)} title={`QR Label for ${item.sku}`} aria-label={`QR Label for ${item.name}`} className="rounded-md p-1.5 text-[#9B7849] hover:bg-[#EFEAE0]"><QrCode className="h-3.5 w-3.5" /></button>
+                              <button type="button" onClick={() => void receiveStock(item)} className="rounded-md px-2 py-1 text-[11px] text-[#2C3327] hover:bg-[#EFEAE0]">Receive</button>
+                              <button type="button" onClick={() => void showMovements(item)} className="rounded-md px-2 py-1 text-[11px] text-[#2C3327] hover:bg-[#EFEAE0]">History</button>
                               <button
                                 type="button"
                                 onClick={() => openEditModal(item)}
@@ -1026,6 +1171,46 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
                 <input type="number" min="0.001" step="0.001" value={conversionFactor} onChange={(e) => setConversionFactor(e.target.value)} className="w-full rounded-lg border border-[#DDD6C7] bg-white px-3 py-2 text-[13px]" />
               </div>}
 
+              {qrLabelDataUrl && sku.trim() && (
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-[#E6E0D3] bg-[#F8F5EE] p-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <img
+                      src={qrLabelDataUrl}
+                      alt={`QR code for ${sku.trim()}`}
+                      className="h-16 w-16 shrink-0 rounded-lg border border-[#DDD6C7] bg-[#FCFBF8] p-1"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-[12px] font-semibold text-[#23281E]">Product QR Label</div>
+                      <div className="truncate font-mono text-[11px] text-[#6E7166]">{sku.trim()}</div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setQrLabelItem({
+                          id: editingItem?.id ?? 'preview',
+                          sku: sku.trim(),
+                          name: name.trim() || sku.trim(),
+                          unitCost: parseFloat(unitCost) || 0,
+                          unitPrice: parseFloat(unitPrice) || 0,
+                        })
+                      }
+                      className="rounded-lg border border-[#DDD6C7] bg-[#FCFBF8] px-3 py-1.5 text-[11.5px] font-medium text-[#2C3327] hover:bg-[#EFEAE0]"
+                    >
+                      Share / Print
+                    </button>
+                    <a
+                      href={qrLabelDataUrl}
+                      download={`${sku.trim().replace(/[^a-zA-Z0-9_-]/g, '_')}-qr.png`}
+                      className="rounded-lg bg-[#2C3327] px-3 py-1.5 text-[11.5px] font-medium text-[#FCFBF8] hover:bg-[#3A4333]"
+                    >
+                      Download
+                    </a>
+                  </div>
+                </div>
+              )}
+
               <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#EFEAE0]">
                 <button
                   type="button"
@@ -1045,6 +1230,64 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
           </div>
         </div>
       )}
+      {movementItem && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1B1F17]/50 p-4">
+          <div className="w-full max-w-xl rounded-2xl border border-[#E6E0D3] bg-[#FCFBF8] shadow-xl">
+            <div className="flex items-center justify-between border-b border-[#EFEAE0] px-5 py-4"><div><h2 className="font-serif text-lg font-semibold text-[#23281E]">Stock history</h2><p className="text-xs text-[#6E7166]">{movementItem.name}</p></div><button type="button" onClick={() => setMovementItem(null)} aria-label="Close history" className="rounded-lg p-2 hover:bg-[#EFEAE0]"><X className="h-4 w-4" /></button></div>
+            <div className="max-h-[60vh] overflow-auto p-4">
+              {movementRows.length === 0 ? <p className="py-8 text-center text-sm text-[#6E7166]">No stock movements recorded yet.</p> : <div className="divide-y divide-[#EFEAE0]">{movementRows.map((row) => <div key={row.id} className="flex items-start justify-between gap-4 py-3 text-sm"><div><div className="font-medium text-[#23281E]">{row.type.replaceAll('_', ' ')}</div><div className="text-xs text-[#6E7166]">{row.reason}{row.reference ? ` · ${row.reference}` : ''}</div><div className="text-[11px] text-[#8A8D83]">{new Date(row.createdAt).toLocaleString()}</div></div><strong className={row.quantityDelta < 0 ? 'text-[#8C3A2B]' : 'text-[#2E5A36]'}>{row.quantityDelta > 0 ? '+' : ''}{formatNumber(row.quantityDelta)}</strong></div>)}</div>}
+            </div>
+          </div>
+        </div>
+      )}
+      {restockOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1B1F17]/50 p-4">
+          <div className="w-full max-w-2xl rounded-2xl border border-[#E6E0D3] bg-[#FCFBF8] shadow-xl">
+            <div className="flex items-center justify-between border-b border-[#EFEAE0] px-5 py-4"><div><h2 className="font-serif text-lg font-semibold text-[#23281E]">Prepare restock</h2><p className="text-xs text-[#6E7166]">Items at or below reorder point · {restockLines.length} items</p></div><button type="button" onClick={() => setRestockOpen(false)} aria-label="Close restock" className="rounded-lg p-2 hover:bg-[#EFEAE0]"><X className="h-4 w-4" /></button></div>
+            <div className="space-y-4 p-5">
+              <label className="block text-xs font-medium text-[#55584F]">Supplier<input value={restockSupplier} onChange={(event) => setRestockSupplier(event.target.value)} className="mt-1 block w-full rounded-lg border border-[#DDD6C7] bg-white px-3 py-2 text-sm" placeholder="Supplier for this receipt" /></label>
+              <div className="max-h-[45vh] overflow-auto rounded-lg border border-[#EFEAE0]"><table className="w-full text-left text-xs"><thead className="sticky top-0 bg-[#F8F5EE] text-[#6E7166]"><tr><th className="p-2.5">Item</th><th className="p-2.5">On hand</th><th className="p-2.5">Receive qty</th><th className="p-2.5">Unit cost</th><th /></tr></thead><tbody className="divide-y divide-[#EFEAE0]">{restockLines.map((line) => { const item = items.find((candidate) => candidate.id === line.inventoryItemId); if (!item) return null; return <tr key={line.inventoryItemId}><td className="p-2.5"><div className="font-medium text-[#23281E]">{item.name}</div><div className="text-[10px] text-[#7D8075]">{item.sku}</div></td><td className="p-2.5 tabular-nums">{formatNumber(item.quantity)} / {formatNumber(item.reorderPoint)}</td><td className="p-2.5"><input aria-label={`Receive quantity for ${item.name}`} type="number" min="0.001" step="0.001" value={line.quantity} onChange={(event) => setRestockLines((current) => current.map((row) => row.inventoryItemId === line.inventoryItemId ? { ...row, quantity: Number(event.target.value) } : row))} className="w-24 rounded border border-[#DDD6C7] bg-white px-2 py-1.5" /></td><td className="p-2.5"><input aria-label={`Unit cost for ${item.name}`} type="number" min="0" step="0.01" value={line.unitCost} onChange={(event) => setRestockLines((current) => current.map((row) => row.inventoryItemId === line.inventoryItemId ? { ...row, unitCost: Number(event.target.value) } : row))} className="w-24 rounded border border-[#DDD6C7] bg-white px-2 py-1.5" /></td><td className="p-2"><button type="button" onClick={() => setRestockLines((current) => current.filter((row) => row.inventoryItemId !== line.inventoryItemId))} className="text-[#8C3A2B]">Remove</button></td></tr>; })}</tbody></table></div>
+              <div className="flex justify-end gap-2"><button type="button" onClick={() => setRestockOpen(false)} className="rounded-lg border border-[#DDD6C7] px-4 py-2 text-xs">Cancel</button><button type="button" disabled={restockBusy || !restockLines.length} onClick={() => void submitRestock()} className="rounded-lg bg-[#2C3327] px-4 py-2 text-xs font-medium text-white disabled:opacity-50">{restockBusy ? 'Receiving…' : 'Receive restock'}</button></div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <QrScannerModal
+        open={qrOpen}
+        contextTitle="Inventory QR Scanner"
+        helperText="Scan an item QR code, SKU, or alias to locate and edit its stock."
+        placeholder="e.g., HL-EQ-104"
+        suggestions={items.slice(0, 4).map((i) => ({ code: i.sku, label: i.name }))}
+        onClose={() => setQrOpen(false)}
+        onScanCode={(code) => {
+          const match = findInventoryByScan(items, code);
+          if (match) {
+            setSearch(match.item.sku);
+            openEditModal(match.item);
+            return {
+              ok: true,
+              message: `Opened ${match.item.name} (${match.item.sku}) via ${match.matchedBy.toUpperCase()}.`,
+              autoClose: true,
+            };
+          }
+          const candidateSku = extractScanCandidates(code)[0] ?? code.trim();
+          return {
+            ok: false,
+            message: `No inventory item found for "${candidateSku}".`,
+            actionLabel: 'Add Item with SKU',
+            onAction: () => {
+              setQrOpen(false);
+              openAddModalWithSku(candidateSku);
+            },
+          };
+        }}
+      />
+      <ProductQrModal
+        item={qrLabelItem}
+        storeName={settings.storeName}
+        onClose={() => setQrLabelItem(null)}
+      />
     </div>
   );
 };

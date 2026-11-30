@@ -2,14 +2,16 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { createApp } from './server/app.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-export async function startServer(options: { port?: number; host?: string } = {}) {
-  const app = createApp();
-  const PORT = options.port ?? (Number(process.env.PORT) || 8080);
-  const HOST = options.host ?? '0.0.0.0';
+export async function startServer(options: { port?: number; host?: string; hostedWorkspace?: boolean } = {}) {
+  if (options.hostedWorkspace) process.env.VERCEL = '1';
+  const { createApp } = await import('./server/app.js');
+  const app = createApp({ hostedWorkspace: options.hostedWorkspace });
+  const defaultPort = options.hostedWorkspace ? 8082 : 8080;
+  const PORT = options.port ?? (Number(process.env.HOSTED_WORKSPACE_PORT || process.env.PORT) || defaultPort);
+  const HOST = options.host ?? (options.hostedWorkspace ? '127.0.0.1' : '0.0.0.0');
 
   const isDev = process.argv.includes('--dev');
 
@@ -34,12 +36,13 @@ export async function startServer(options: { port?: number; host?: string } = {}
   });
   const address = server.address();
   const port = typeof address === 'object' && address ? address.port : PORT;
-  console.log(`Server running on http://${HOST}:${port}`);
+  const displayHost = HOST === '0.0.0.0' ? 'localhost' : HOST;
+  console.log(`Server running on http://${displayHost}:${port}`);
   return server;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  startServer().catch((err) => {
+  startServer({ hostedWorkspace: process.argv.includes('--hosted-workspace') }).catch((err) => {
     console.error(err);
     process.exit(1);
   });

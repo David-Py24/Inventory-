@@ -39,7 +39,18 @@ export interface WorkspaceSettings {
   salesFieldVisibility?: Partial<Record<SalesFieldKey, boolean>>;
   inventoryFieldVisibility?: Partial<Record<InventoryFieldKey, boolean>>;
   keyboardShortcuts?: Partial<Record<ShortcutAction, string>>;
+  rbacEnabled?: boolean;
+  rbacPermissions?: RbacRolePermissions;
 }
+
+export type RbacPermissionKey =
+  | 'manageAccounts'
+  | 'manageSettings'
+  | 'viewReports'
+  | 'manageInventory'
+  | 'operatePos';
+
+export type RbacRolePermissions = Record<UserRole, Record<RbacPermissionKey, boolean>>;
 
 export type SalesFieldKey = 'customerName' | 'channel' | 'inventoryItem' | 'sku' | 'quantity' | 'unitPrice' | 'status' | 'date' | 'notes';
 export type InventoryFieldKey = 'sku' | 'name' | 'category' | 'location' | 'supplier' | 'quantity' | 'unitCost' | 'unitPrice' | 'baseUnit' | 'aliases' | 'parentProduct' | 'reorderPoint';
@@ -207,4 +218,33 @@ export interface UserAccount {
   status: UserStatus;
   createdAt: string;
   lastActive: string;
+}
+
+export type PosMobileTab = 'kiosk' | 'products' | 'sales_log' | 'metrics';
+
+export type PosPaymentMethod = 'Card' | 'Cash' | 'Transfer';
+
+export interface PosOrderItem {
+  inventoryId: string;
+  sku: string;
+  name: string;
+  unitPrice: number;
+  quantity: number;
+}
+
+export interface PosOrder {
+  id: string;
+  receiptNo: string;
+  timestamp: string;
+  customerName: string;
+  cashierName: string;
+  paymentMethod: PosPaymentMethod;
+  discountPercent: number;
+  subtotal: number;
+  discountAmount: number;
+  taxAmount: number;
+  total: number;
+  amountTendered: number;
+  changeDue: number;
+  items: PosOrderItem[];
 }

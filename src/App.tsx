@@ -379,6 +379,17 @@ export default function App() {
     }));
   };
 
+  const handleReceiveInventory = async (id: string, quantity: number, unitCost: number, supplier: string) => {
+    const updated = await api.receiveInventory(id, { quantity, unitCost, supplier });
+    setState((prev) => ({ ...prev, inventory: prev.inventory.map((item) => item.id === id ? updated : item) }));
+  };
+
+  const handleReceiveRestock = async (supplier: string, items: Array<{ inventoryItemId: string; quantity: number; unitCost: number }>) => {
+    const result = await api.receiveRestock({ supplier, items });
+    setState((prev) => ({ ...prev, inventory: prev.inventory.map((item) => result.updatedInventory.find((updated) => updated.id === item.id) ?? item) }));
+    return result.receiptNumber;
+  };
+
   const handleBreakPack = async (parentId: string, childId: string, parentQty: number) => {
     const result = await api.breakPack(parentId, childId, parentQty);
     setState((prev) => ({
@@ -401,6 +412,11 @@ export default function App() {
     }));
   };
 
+  const handleAddSales = async (order: Omit<SaleRecord, 'id' | 'inventoryItemId' | 'itemName' | 'sku' | 'quantity' | 'unitPrice' | 'unitSold'> & { items: Array<{ inventoryItemId?: string; itemName: string; sku?: string; quantity: number; unitPrice: number; unitSold?: SaleRecord['unitSold'] }> }, deductInventory: boolean) => {
+    const result = await api.addSales(order, deductInventory);
+    setState((prev) => ({ ...prev, sales: [...result.sales, ...prev.sales], inventory: prev.inventory.map((item) => result.updatedInventory.find((updated) => updated.id === item.id) ?? item) }));
+  };
+
   const handleUpdateSale = async (updated: SaleRecord) => {
     const saved = await api.updateSale(updated);
     setState((prev) => ({
@@ -410,10 +426,12 @@ export default function App() {
   };
 
   const handleDeleteSale = async (id: string) => {
-    await api.deleteSale(id);
+    const result = await api.deleteSale(id);
+    const voidedIds = new Set(result.voidedSaleIds);
     setState((prev) => ({
       ...prev,
-      sales: prev.sales.filter((s) => s.id !== id),
+      sales: prev.sales.filter((s) => !voidedIds.has(s.id)),
+      inventory: prev.inventory.map((item) => result.updatedInventory.find((updated) => updated.id === item.id) ?? item),
     }));
   };
 
@@ -639,6 +657,8 @@ export default function App() {
                     onUpdateItem={handleUpdateInventoryItem}
                     onDeleteItem={handleDeleteInventoryItem}
                     onAdjustQuantity={handleAdjustInventoryQuantity}
+                    onReceiveStock={handleReceiveInventory}
+                    onReceiveRestock={handleReceiveRestock}
                     onBreakPack={handleBreakPack}
                   />
                 )}
@@ -653,7 +673,9 @@ export default function App() {
                     keyboardShortcuts={state.settings.keyboardShortcuts}
                     onSaveSettings={handleSaveSettings}
                     settings={state.settings}
+                    cashierName={currentUser?.name || 'Cashier'}
                     onAddSale={handleAddSale}
+                    onAddSales={handleAddSales}
                     onUpdateSale={handleUpdateSale}
                     onDeleteSale={handleDeleteSale}
                   />
@@ -665,6 +687,7 @@ export default function App() {
                     inventory={state.inventory}
                     sales={state.sales}
                     monthlyCashFlow={state.monthlyCashFlow}
+                    storeName={state.settings.storeName}
                   />
                 )}
 
@@ -672,6 +695,14 @@ export default function App() {
                   <AccountsPage
                     users={state.users}
                     currentUser={currentUser}
+                    rbacEnabled={state.settings.rbacEnabled ?? true}
+                    rbacPermissions={state.settings.rbacPermissions}
+                    onToggleRbac={(enabled) =>
+                      void handleSaveSettings({ ...state.settings, rbacEnabled: enabled })
+                    }
+                    onUpdateRbacPermissions={(next) =>
+                      void handleSaveSettings({ ...state.settings, rbacPermissions: next })
+                    }
                     onAddUser={handleAddUser}
                     onUpdateUser={handleUpdateUser}
                     onDeleteUser={handleDeleteUser}
