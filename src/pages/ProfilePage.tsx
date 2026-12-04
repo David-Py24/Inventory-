@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { PageGuideButton } from '../components/PageGuideButton';
 import {
   ArrowLeft,
   Check,
@@ -171,10 +172,11 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             <span>Back to Accounts</span>
           </button>
 
-          <div>
+          <div className="flex items-center gap-2.5">
             <h1 className="font-serif text-[24px] sm:text-[26px] font-semibold tracking-tight text-[#23281E]">
               Profile
             </h1>
+            <PageGuideButton pageId="profile" />
           </div>
         </div>
 

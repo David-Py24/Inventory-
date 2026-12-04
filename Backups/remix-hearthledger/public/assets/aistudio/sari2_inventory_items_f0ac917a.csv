@@ -1,0 +1,23 @@
+sku_code,item_name,category,unit_of_measure,unit_cost_php,selling_price_php,unit_profit_php,profit_margin_pct,current_stock,reorder_level,max_stock_capacity,stock_status,avg_monthly_units_sold_2025,total_units_sold_2020_2025,inventory_cost_value_php,inventory_retail_value_php,expiration_date,last_restocked_date,supplier_name
+SKU-001,Lucky Me! Pancit Canton Original,Instant Noodles & Canned Goods,pack,12.30,15.00,2.70,18.0%,34,12,50,In Stock,33.1,2823,418.20,510.00,2026-08-15,2025-12-27,Monde Nissin / Local Wholesaler
+SKU-002,Lucky Me! Instant Mami Chicken,Instant Noodles & Canned Goods,pack,8.80,11.00,2.20,20.0%,23,10,43,In Stock,28.4,2098,202.40,253.00,2026-10-30,2025-12-20,Monde Nissin / Local Wholesaler
+SKU-003,Argentina Corned Beef 150g,Instant Noodles & Canned Goods,can,37.38,44.50,7.12,16.0%,14,8,20,In Stock,13.2,953,523.32,623.00,2026-08-15,2025-12-29,Century Pacific / Local Wholesaler
+SKU-004,555 Sardines in Tomato Sauce 155g,Instant Noodles & Canned Goods,can,19.92,24.00,4.08,17.0%,20,10,44,In Stock,29.3,1908,398.40,480.00,2026-08-15,2025-12-23,Century Pacific / Local Wholesaler
+SKU-005,Nescafe Classic Stick 2g,Coffee & Dairy,sachet,2.73,3.50,0.77,22.0%,10,18,76,Low Stock,50.7,3474,27.30,35.00,2026-10-30,2025-12-20,Nestle PH / Local Wholesaler
+SKU-006,Nescafe Creamy White Twin Pack,Coffee & Dairy,twin pack,12.15,15.00,2.85,19.0%,33,12,50,In Stock,33.6,2460,400.95,495.00,2027-01-15,2025-12-23,Nestle PH / Local Wholesaler
+SKU-007,Kopiko Black 3-in-1 Twin Pack,Coffee & Dairy,twin pack,10.94,13.50,2.56,19.0%,27,10,43,In Stock,28.9,2135,295.38,364.50,2026-11-20,2025-12-20,PT Mayora / Local Wholesaler
+SKU-008,Bear Brand Swak Pack 33g,Coffee & Dairy,sachet,11.07,13.50,2.43,18.0%,24,8,32,In Stock,21.6,1709,265.68,324.00,2026-10-30,2025-12-29,Nestle PH / Local Wholesaler
+SKU-009,Coke Sakto 190ml,Beverages,bottle,10.01,13.00,2.99,23.0%,7,12,50,Low Stock,33.2,2493,70.07,91.00,2026-08-20,2025-12-27,Coca-Cola Beverages PH
+SKU-010,Sprite Mismo 295ml,Beverages,bottle,14.82,19.00,4.18,22.0%,14,8,29,In Stock,19.3,1619,207.48,266.00,2026-08-20,2025-12-20,Coca-Cola Beverages PH
+SKU-011,Nature's Spring Bottled Water 500ml,Beverages,bottle,10.44,14.50,4.06,28.0%,20,10,43,In Stock,28.7,2140,208.80,290.00,2026-07-15,2025-12-27,Philippine Spring Water Resources
+SKU-012,C2 Solo Apple Green Tea 230ml,Beverages,bottle,12.48,16.00,3.52,22.0%,18,8,24,In Stock,15.9,1285,224.64,288.00,2026-09-10,2025-12-27,Universal Robina Corp (URC)
+SKU-013,Well-Milled White Rice (1 kg),Rice & Staples,kg,48.72,56.00,7.28,13.0%,34,11,45,In Stock,30.3,2069,1656.48,1904.00,2026-06-30,2025-12-29,Local Rice Mill / Palay Trader
+SKU-014,Fresh Chicken Egg (1 pc),Rice & Staples,pc,7.47,9.00,1.53,17.0%,13,24,103,Low Stock,68.7,5002,97.11,117.00,2026-01-12,2025-12-20,Local Poultry Farm Supplier
+SKU-015,Datu Puti Soy Sauce Pouch 100ml,Rice & Staples,pouch,7.60,9.50,1.90,20.0%,24,8,29,In Stock,19.4,1326,182.40,228.00,2027-01-15,2025-12-20,NutriAsia / Local Wholesaler
+SKU-016,Datu Puti Vinegar Pouch 100ml,Rice & Staples,pouch,6.71,8.50,1.79,21.1%,14,8,22,In Stock,14.7,1174,93.94,119.00,2026-11-20,2025-12-23,NutriAsia / Local Wholesaler
+SKU-017,Silver Swan Cooking Oil Repack 250ml,Rice & Staples,pack,25.20,30.00,4.80,16.0%,19,8,27,In Stock,17.9,1191,478.80,570.00,2026-06-30,2025-12-20,NutriAsia / Local Wholesaler
+SKU-018,Surf Powder Sachet 65g,Toiletries & Household,sachet,6.71,8.50,1.79,21.1%,32,11,46,In Stock,30.4,1883,214.72,272.00,N/A,2025-12-27,Unilever PH / Local Wholesaler
+SKU-019,Safeguard Pure White Soap 60g,Toiletries & Household,bar,18.23,22.50,4.27,19.0%,18,8,21,In Stock,14.2,1008,328.14,405.00,N/A,2025-12-23,Procter & Gamble / Local Wholesaler
+SKU-020,Colgate Toothpaste Sachet 22g,Toiletries & Household,sachet,9.60,12.00,2.40,20.0%,19,8,24,In Stock,16.2,1098,182.40,228.00,N/A,2025-12-29,Colgate-Palmolive / Local Wholesaler
+SKU-021,E-Load Regular / Promo Top-Up,E-Load & E-Wallet Services,wallet_credit,0.90,1.00,0.10,10.0%,3500,1000,5000,In Stock,15.3,1116,3150.00,3500.00,N/A,2025-12-27,Smart / Globe / DITO Retailer Wallet
+SKU-022,GCash Cash-In / Cash-Out Service Fee,E-Load & E-Wallet Services,digital_float,0.00,15.00,15.00,100.0%,8500,2500,15000,In Stock,12.5,904,0.00,127500.00,N/A,2025-12-29,GCash / Maya Merchant Float
