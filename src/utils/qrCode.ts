@@ -2,6 +2,10 @@ import { InventoryItem } from '../types';
 
 export type ScanMatchKind = 'sku' | 'alias' | 'id';
 
+export function createInventoryItemQrPayload(itemId: string): string {
+  return `tallyledger:item:${itemId}`;
+}
+
 export interface ScannedInventoryMatch {
   item: InventoryItem;
   matchedBy: ScanMatchKind;
@@ -56,6 +60,9 @@ export function extractScanCandidates(rawCode: string): string[] {
   }
 
   // Prefixed key-value: SKU:HL-EQ-104 or sku=HL-EQ-104
+  const inventoryItemMatch = trimmed.match(/^tallyledger:item:([\w-]+)$/i);
+  if (inventoryItemMatch?.[1]) candidates.add(inventoryItemMatch[1]);
+
   const prefixMatch = trimmed.match(/^(?:sku|code|barcode|item)\s*[:=]\s*(.+)$/i);
   if (prefixMatch && prefixMatch[1]?.trim()) {
     candidates.add(prefixMatch[1].trim());

@@ -39,6 +39,44 @@
   }
 }
 
+/* The app shell's night palette follows the account access page tokens. */
+[data-theme="dark"] {
+  --night-canvas: #1F221B;
+  --night-surface: #25291F;
+  --night-surface-muted: #2D3227;
+  --night-border: #34392E;
+  --night-ink: #F5F2EB;
+  --night-muted: #8E9285;
+  background-color: var(--night-canvas) !important;
+  color: var(--night-ink) !important;
+}
+
+[data-theme="dark"] [class~="bg-[#F5F1E8]"] { background-color: var(--night-canvas) !important; }
+[data-theme="dark"] [class~="bg-[#FCFBF8]"],
+[data-theme="dark"] [class~="bg-white"] { background-color: var(--night-surface) !important; }
+[data-theme="dark"] [class~="bg-[#EFEAE0]"],
+[data-theme="dark"] [class~="bg-[#F8F5EE]"],
+[data-theme="dark"] [class~="bg-[#E3DDD0]"],
+[data-theme="dark"] [class~="bg-[#EFE9DC]"] { background-color: var(--night-surface-muted) !important; }
+
+[data-theme="dark"] [class~="text-[#23281E]"],
+[data-theme="dark"] [class~="text-[#2C3327]"],
+[data-theme="dark"] [class~="text-[#2E3628]"] { color: var(--night-ink) !important; }
+[data-theme="dark"] [class~="text-[#6E7166]"],
+[data-theme="dark"] [class~="text-[#5C6055]"],
+[data-theme="dark"] [class~="text-[#55584F]"],
+[data-theme="dark"] [class~="text-[#7D8075]"],
+[data-theme="dark"] [class~="text-[#8E9086]"] { color: var(--night-muted) !important; }
+
+[data-theme="dark"] [class~="border-[#E6E0D3]"],
+[data-theme="dark"] [class~="border-[#DDD6C7]"],
+[data-theme="dark"] [class~="border-[#E3DDD0]"],
+[data-theme="dark"] [class~="border-[#EFEAE0]"] { border-color: var(--night-border) !important; }
+
+[data-theme="dark"] [class~="divide-[#EFEAE0]"] > :not(:last-child) { border-color: var(--night-border) !important; }
+[data-theme="dark"] input::placeholder,
+[data-theme="dark"] textarea::placeholder { color: var(--night-muted); }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

@@ -1,7 +1,23 @@
-import { Router } from 'express';
+import { Router, raw } from 'express';
 import bcrypt from 'bcryptjs';
 import { eq, or } from 'drizzle-orm';
 import { sqlite, newId } from '../db/sqlite.js';
+import {
+  createLocalAccount,
+  createLocalAdmin,
+  createLocalWorkspaceExport,
+  getLocalAccountStatus,
+  getLocalAccountById,
+  adminResetLocalPassword,
+  archiveLocalAccount,
+  listLocalAccounts,
+  localAccountIsAdmin,
+  localAccountsEnabled,
+  resolveLocalWorkspace,
+  resetLocalPasswordWithRecoveryKey,
+  restoreLocalWorkspace,
+  verifyLocalCredentials,
+} from '../db/localAccounts.js';
 import { getSupabaseConnection } from '../db/supabaseClient.js';
 import { users as pgUsers } from '../db/schema.js';
 import { isCloudReachable, pullCloudToSqlite, upsertLocalUserToCloud } from '../db/syncService.js';
@@ -9,6 +25,177 @@ import { HttpError } from '../middleware/errorHandler.js';
 import { signToken, requireAuth, type AuthedRequest } from '../middleware/auth.js';
 
 export const usersRouter = Router();
+
+usersRouter.get('/local/status', (req: AuthedRequest, res, next) => {
+  try {
+    if (!localAccountsEnabled) {
+      res.json({ enabled: false, setupRequired: false, legacyDataAvailable: false });
+      return;
+    }
+    res.json({ enabled: true, isLocalAdmin: Boolean(req.localAccountId && localAccountIsAdmin(req.localAccountId)), ...getLocalAccountStatus() });
+  } catch (err) {
+    next(err);
+  }
+});
+
+usersRouter.get('/local/identity', requireAuth, (req: AuthedRequest, res, next) => {
+  try {
+    if (!localAccountsEnabled || !req.localAccountId) throw new HttpError(403, 'A signed-in local account is required.');
+    const account = getLocalAccountById(req.localAccountId);
+    if (!account || account.status !== 'ACTIVE') throw new HttpError(403, 'The local account is unavailable.');
+    res.json({ accountId: account.id, workspaceId: account.workspace_id, name: account.name });
+  } catch (err) {
+    next(err);
+  }
+});
+
+usersRouter.post('/local/setup', async (req, res, next) => {
+  try {
+    if (!localAccountsEnabled) throw new HttpError(404, 'Local account setup is available only in the desktop app.');
+    const { name, username, email, password, legacyChoice } = req.body ?? {};
+    if (!String(name ?? '').trim() || !String(username ?? '').trim() || String(password ?? '').length < 8) {
+      throw new HttpError(400, 'Name, username, and a password of at least 8 characters are required.');
+    }
+    if (legacyChoice !== 'assign' && legacyChoice !== 'fresh') {
+      throw new HttpError(400, 'Choose whether to use the existing workspace or start fresh.');
+    }
+    const { account, recoveryKey } = await createLocalAdmin({
+      name: String(name), username: String(username), email: email ? String(email) : undefined,
+      password: String(password), legacyChoice,
+    });
+    const workspace = resolveLocalWorkspace(account);
+    const user = workspace.prepare('SELECT * FROM users WHERE id = ?').get(account.id) as unknown as SqliteUserRow;
+    const token = signToken(account.id, account.id, account.session_version);
+    res.status(201).json({ user: toClientUser(user), token, authMode: 'offline', recoveryKey });
+  } catch (err) {
+    if (err instanceof Error && /already completed|UNIQUE constraint/i.test(err.message)) {
+      next(new HttpError(409, 'Setup is complete or that username/email is already in use.'));
+      return;
+    }
+    next(err);
+  }
+});
+
+usersRouter.post('/local/recover', async (req, res, next) => {
+  try {
+    if (!localAccountsEnabled) throw new HttpError(404, 'Local recovery is available only in the desktop app.');
+    const { identifier, recoveryKey, newPassword } = req.body ?? {};
+    if (!identifier || !recoveryKey || String(newPassword ?? '').length < 8) {
+      throw new HttpError(400, 'Username, recovery key, and a new password of at least 8 characters are required.');
+    }
+    const result = await resetLocalPasswordWithRecoveryKey(String(identifier), String(recoveryKey), String(newPassword));
+    if (!result) throw new HttpError(401, 'Recovery details are invalid.');
+    res.json({ ok: true, recoveryKey: result.recoveryKey });
+  } catch (err) {
+    next(err);
+  }
+});
+
+usersRouter.get('/local/export', requireAuth, (req: AuthedRequest, res, next) => {
+  try {
+    if (!localAccountsEnabled || !req.localAccountId) throw new HttpError(403, 'A local account session is required.');
+    const result = createLocalWorkspaceExport(req.localAccountId);
+    res.setHeader('X-Workspace-Id', result.workspaceId);
+    res.setHeader('X-Schema-Version', String(result.schemaVersion));
+    res.setHeader('X-Exported-At', result.exportedAt);
+    res.download(result.exportFile, `tallyledger-workspace-${req.localAccountId}.sqlite`, (error) => {
+      if (error) next(error);
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+usersRouter.post('/local/restore', requireAuth, raw({ type: 'application/vnd.tallyledger.sqlite', limit: '100mb' }), (req: AuthedRequest, res, next) => {
+  try {
+    if (!localAccountsEnabled || !req.localAccountId) throw new HttpError(403, 'A local account session is required.');
+    if (!Buffer.isBuffer(req.body) || req.body.length === 0) throw new HttpError(400, 'Select a SQLite workspace export to restore.');
+    const transferToCurrentAccount = req.query.transferToCurrentAccount === '1';
+    const result = restoreLocalWorkspace(req.localAccountId, req.body, transferToCurrentAccount);
+    res.json({ ok: true, safetyExportFileName: result.safetyExportFile.split(/[\\/]/).pop() });
+  } catch (err) {
+    if (err instanceof Error && /integrity verification|incompatible workspace schema|does not belong|invalid linked records|identity metadata|identity or version metadata|cannot be transferred|ambiguous|safely mapped/i.test(err.message)) {
+      next(new HttpError(400, err.message));
+      return;
+    }
+    next(err);
+  }
+});
+
+usersRouter.get('/local/accounts', requireAuth, (req: AuthedRequest, res, next) => {
+  try {
+    if (!localAccountsEnabled || !req.localAccountId || !localAccountIsAdmin(req.localAccountId)) {
+      throw new HttpError(403, 'Only the local administrator can manage local accounts.');
+    }
+    res.json(listLocalAccounts());
+  } catch (err) {
+    next(err);
+  }
+});
+
+usersRouter.post('/local/accounts', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    if (!localAccountsEnabled || !req.localAccountId || !localAccountIsAdmin(req.localAccountId)) {
+      throw new HttpError(403, 'Only the local administrator can create local accounts.');
+    }
+    const { name, username, email, password } = req.body ?? {};
+    if (!String(name ?? '').trim() || !String(username ?? '').trim() || String(password ?? '').length < 8) {
+      throw new HttpError(400, 'Name, username, and a password of at least 8 characters are required.');
+    }
+    const { account, recoveryKey } = await createLocalAccount({
+      name: String(name), username: String(username), email: email ? String(email) : undefined, password: String(password),
+    });
+    res.status(201).json({
+      account: {
+        id: account.id, workspaceId: account.workspace_id, name: account.name,
+        username: account.username, email: account.email, status: account.status,
+        isAdmin: false, createdAt: account.created_at,
+      },
+      recoveryKey,
+    });
+  } catch (err) {
+    if (err instanceof Error && /UNIQUE constraint/i.test(err.message)) {
+      next(new HttpError(409, 'That local username or email is already in use.'));
+      return;
+    }
+    next(err);
+  }
+});
+
+usersRouter.post('/local/accounts/:id/reset', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    if (!localAccountsEnabled || !req.localAccountId || !localAccountIsAdmin(req.localAccountId)) {
+      throw new HttpError(403, 'Only the local administrator can reset local account passwords.');
+    }
+    const result = await adminResetLocalPassword(req.params.id);
+    res.json(result);
+  } catch (err) {
+    if (err instanceof Error && err.message === 'Local account is unavailable.') {
+      next(new HttpError(404, err.message));
+      return;
+    }
+    next(err);
+  }
+});
+
+usersRouter.delete('/local/accounts/:id', requireAuth, (req: AuthedRequest, res, next) => {
+  try {
+    if (!localAccountsEnabled || !req.localAccountId || !localAccountIsAdmin(req.localAccountId)) {
+      throw new HttpError(403, 'Only the local administrator can archive local accounts.');
+    }
+    if (req.body?.confirmArchive !== true) {
+      throw new HttpError(400, 'Confirm account archival after reviewing the export action.');
+    }
+    const result = archiveLocalAccount(req.params.id);
+    res.json({ ok: true, exportFileName: result.exportFile.split(/[\\/]/).pop() });
+  } catch (err) {
+    if (err instanceof Error && err.message === 'Local account cannot be archived.') {
+      next(new HttpError(404, err.message));
+      return;
+    }
+    next(err);
+  }
+});
 
 interface SqliteUserRow {
   id: string;
@@ -80,6 +267,10 @@ usersRouter.post('/signup', async (req, res, next) => {
   try {
     const { name, username, email, password, role, department, mode } = req.body ?? {};
     const authMode = mode === 'online' ? 'online' : 'offline';
+
+    if (localAccountsEnabled) {
+      throw new HttpError(403, 'Desktop local accounts are created during first-run setup or by the local administrator.');
+    }
     const cleanName = name ? String(name).trim() : '';
     const cleanUsername = username ? String(username).trim() : null;
     const cleanEmail = email ? String(email).trim() : null;
@@ -196,6 +387,22 @@ usersRouter.post('/login', async (req, res, next) => {
       throw new HttpError(401, 'invalid credentials');
     }
     const authMode = mode === 'online' ? 'online' : 'offline';
+
+    if (localAccountsEnabled && authMode !== 'offline') {
+      throw new HttpError(403, 'This desktop installation uses private local accounts. Sign in with a local account.');
+    }
+
+    if (authMode === 'offline' && localAccountsEnabled) {
+      const localAccount = await verifyLocalCredentials(loginId, String(password));
+      if (!localAccount) throw new HttpError(401, 'invalid credentials');
+      const workspace = resolveLocalWorkspace(localAccount);
+      workspace.prepare('UPDATE users SET last_active = ? WHERE id = ?').run(new Date().toISOString(), localAccount.id);
+      const workspaceUser = workspace.prepare('SELECT * FROM users WHERE id = ?').get(localAccount.id) as unknown as SqliteUserRow | undefined;
+      if (!workspaceUser) throw new HttpError(500, 'local account workspace profile is missing');
+      const token = signToken(localAccount.id, localAccount.id, localAccount.session_version);
+      res.json({ user: toClientUser(workspaceUser), token, authMode: 'offline', isLocalAdmin: localAccount.is_admin === 1 });
+      return;
+    }
 
     if (authMode === 'offline') {
       const found = findLocalUserByIdentifier(loginId);

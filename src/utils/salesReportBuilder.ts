@@ -1,5 +1,5 @@
 import { jsPDF } from 'jspdf';
-import { InventoryItem, SaleChannel, SaleRecord } from '../types';
+import { InventoryItem, ReportsTimelinePreset, SaleChannel, SaleRecord } from '../types';
 import { formatCurrency, formatNumber, getCurrencySymbol } from './format';
 
 export type SalesReportPeriodType = 'weekly' | 'monthly' | 'quarterly' | 'annual' | 'custom';
@@ -163,6 +163,77 @@ export function getDefaultWeekStart(anchorIso: string): string {
   const diffToMonday = day === 0 ? -6 : 1 - day;
   d.setDate(d.getDate() + diffToMonday);
   return toIsoDate(d);
+}
+
+export interface ResolvedTimelineRange {
+  preset: ReportsTimelinePreset;
+  startIso: string | null;
+  endIso: string | null;
+  label: string;
+}
+
+export function resolveTimelineRange(
+  preset: ReportsTimelinePreset,
+  customStart?: string,
+  customEnd?: string,
+  anchorDate: Date = new Date()
+): ResolvedTimelineRange {
+  const y = anchorDate.getFullYear();
+  const m = anchorDate.getMonth();
+
+  if (preset === 'all_time') {
+    return { preset, startIso: null, endIso: null, label: 'All Time' };
+  }
+
+  if (preset === 'weekly') {
+    const startIso = getDefaultWeekStart(toIsoDate(anchorDate));
+    const end = parseIsoDate(startIso);
+    end.setDate(end.getDate() + 6);
+    const endIso = toIsoDate(end);
+    return { preset, startIso, endIso, label: `${startIso} – ${endIso}` };
+  }
+
+  if (preset === 'this_month') {
+    const startIso = toIsoDate(new Date(y, m, 1));
+    const endIso = toIsoDate(new Date(y, m + 1, 0));
+    return { preset, startIso, endIso, label: `${MONTH_NAMES[m]} ${y}` };
+  }
+
+  if (preset === 'last_month') {
+    const prev = new Date(y, m - 1, 1);
+    const startIso = toIsoDate(prev);
+    const endIso = toIsoDate(new Date(prev.getFullYear(), prev.getMonth() + 1, 0));
+    return {
+      preset,
+      startIso,
+      endIso,
+      label: `${MONTH_NAMES[prev.getMonth()]} ${prev.getFullYear()}`,
+    };
+  }
+
+  if (preset === 'quarter') {
+    const q = Math.floor(m / 3);
+    const startIso = toIsoDate(new Date(y, q * 3, 1));
+    const endIso = toIsoDate(new Date(y, q * 3 + 3, 0));
+    return { preset, startIso, endIso, label: `Q${q + 1} ${y}` };
+  }
+
+  if (preset === 'ytd') {
+    const startIso = `${y}-01-01`;
+    const endIso = toIsoDate(anchorDate);
+    return { preset, startIso, endIso, label: `YTD ${y}` };
+  }
+
+  const startIso = customStart || toIsoDate(new Date(y, m, 1));
+  const endIso = customEnd || toIsoDate(anchorDate);
+  const normalizedStart = startIso <= endIso ? startIso : endIso;
+  const normalizedEnd = startIso <= endIso ? endIso : startIso;
+  return {
+    preset: 'custom',
+    startIso: normalizedStart,
+    endIso: normalizedEnd,
+    label: `${normalizedStart} – ${normalizedEnd}`,
+  };
 }
 
 export function getDefaultSalesReportConfig(

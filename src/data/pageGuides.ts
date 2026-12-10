@@ -92,9 +92,9 @@ export const PAGE_GUIDES: Record<PageGuideId, PageGuideContent> = {
   inventory: {
     id: 'inventory',
     shortLabel: 'Inventory',
-    title: 'Inventory Guide',
+    title: 'Inventory Workspace Guide',
     summary:
-      'Track every product in your store, watch stock levels, receive supplier restocks, and keep item values up to date.',
+      'Choose the product inventory catalog or stock planning tools, then manage items, monitor stock, and receive supplier restocks.',
     actions: [
       {
         title: 'Add or edit products',
@@ -113,6 +113,7 @@ export const PAGE_GUIDES: Record<PageGuideId, PageGuideContent> = {
       },
     ],
     steps: [
+      'Start from Inventory home: open Product Inventory to manage the catalog, or Stock Planning to review restocks and related tools.',
       'Use the search bar or category and status filters to narrow down products quickly.',
       'Adjust stock quantities directly or record a supplier restock when deliveries arrive.',
       'Open Prepare restock whenever items show Low Stock or Out of Stock to plan supplier orders.',
@@ -140,9 +141,9 @@ export const PAGE_GUIDES: Record<PageGuideId, PageGuideContent> = {
   sales: {
     id: 'sales',
     shortLabel: 'Sales',
-    title: 'Sales & Ledger Guide',
+    title: 'Sales Workspace Guide',
     summary:
-      'Review all recorded sales, log multi-item orders, manage utang/credit balances, and import historical notebook CSVs.',
+      'Choose the existing sales register or the notebook workspace, where you can open a notebook or create a new one for handwritten sales.',
     actions: [
       {
         title: 'Record multi-item sales',
@@ -161,8 +162,11 @@ export const PAGE_GUIDES: Record<PageGuideId, PageGuideContent> = {
       },
     ],
     steps: [
+      'Start from Sales home: open Existing Sales for the order register, or Notebook Sales to select or create a physical notebook.',
       'Filter sales by date range, channel, status, or search term to find any order.',
+      'Choose Notebook Archive in the channel filter, then select a notebook to see only its linked sales.',
       'Click any sale row to inspect order lines, collect an utang payment, or update/void the order.',
+      'Open a notebook and use its Sales section to review or void entries from that notebook only.',
       'Use Import notebook CSV when bringing historical paper logbook records into TallyLedger.',
     ],
     terms: [
@@ -332,9 +336,9 @@ export const PAGE_GUIDES: Record<PageGuideId, PageGuideContent> = {
   settings: {
     id: 'settings',
     shortLabel: 'Settings',
-    title: 'Settings & Recovery Guide',
+    title: 'Settings & Backups Guide',
     summary:
-      'Customize your store branding, currency, sales & inventory preferences, shortcuts, and data backup/recovery.',
+      'Customize your store branding, currency, sales & inventory preferences, shortcuts, and backups.',
     actions: [
       {
         title: 'General, Sales & Inventory preferences',
@@ -347,33 +351,33 @@ export const PAGE_GUIDES: Record<PageGuideId, PageGuideContent> = {
           'Configure quick keyboard shortcuts for adding sales, searching, and bulk editing.',
       },
       {
-        title: 'Data & recovery backups',
+        title: 'Backups & reset',
         description:
-          'Export or import JSON workspace backups, and on desktop push manual cloud snapshots or run reviewed workspace imports.',
+          'Back up your store to Google Drive, download a backup file to your computer, or use Advanced web & desktop sync.',
       },
     ],
     steps: [
       'Use General to set your store name, currency symbol, and default reorder point.',
       'Customize Sales and Inventory sections to hide fields your store does not use.',
-      'Open Data & recovery to download a JSON backup file before making major changes.',
+      'Open Backups & reset to save a Google Drive backup or download a backup file before making major changes.',
     ],
     terms: [
       {
-        term: 'JSON Backup',
-        meaning: 'A portable file of your workspace data that you can export and restore anytime.',
+        term: 'Google Drive Backup',
+        meaning: 'A copy of your store data saved to your Google Drive whenever you click Back up now.',
       },
       {
-        term: 'Cloud Snapshot',
-        meaning: 'An append-only backup uploaded from desktop to your configured cloud API.',
+        term: 'Backup File',
+        meaning: 'A file downloaded to your computer that you can use to restore your store data anytime.',
       },
       {
-        term: 'Reviewed Import',
-        meaning: 'A previewed additive merge between desktop and hosted workspaces that checks for conflicts first.',
+        term: 'Web & Desktop Sync',
+        meaning: 'Optional tool under Advanced for keeping your desktop app and online web store in sync.',
       },
     ],
     tips: [
-      'Keep a downloaded JSON backup file before importing large datasets.',
-      'Desktop-only cloud transfer tools appear automatically when running the TallyLedger desktop app.',
+      'Save a backup to Google Drive or your computer before importing large product lists.',
+      'Google Drive backup and Web & desktop sync appear automatically when running the TallyLedger desktop app.',
     ],
   },
 

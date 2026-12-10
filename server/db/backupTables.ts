@@ -3,6 +3,7 @@ export const BACKUP_TABLES = {
   accounts: 'accounts',
   inventory: 'inventory_items',
   sales: 'sales',
+  notebookArchives: 'notebook_archives',
   bills: 'upcoming_bills',
   sinkingFunds: 'sinking_funds',
   goals: 'goals',

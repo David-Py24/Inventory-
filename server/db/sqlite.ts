@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import bcrypt from 'bcryptjs';
+import { getWorkspaceDatabase } from './sqliteContext.js';
 
 const defaultDbPath = process.env.VERCEL
   ? path.join(process.env.TMPDIR || '/tmp', 'tallyledger-web-projection.db')
@@ -11,12 +12,22 @@ export const SQLITE_DB_PATH = process.env.SQLITE_DB_PATH || defaultDbPath;
 
 fs.mkdirSync(path.dirname(SQLITE_DB_PATH), { recursive: true });
 
-export const sqlite = new DatabaseSync(SQLITE_DB_PATH);
+const baseSqlite = new DatabaseSync(SQLITE_DB_PATH);
+export function getBaseSqliteDatabase(): DatabaseSync {
+  return baseSqlite;
+}
+export const sqlite = new Proxy(baseSqlite, {
+  get(target, property) {
+    const database = getWorkspaceDatabase(target);
+    const value = Reflect.get(database, property, database);
+    return typeof value === 'function' ? value.bind(database) : value;
+  },
+}) as DatabaseSync;
 sqlite.exec('PRAGMA journal_mode = WAL;');
 sqlite.exec('PRAGMA foreign_keys = ON;');
 
 function backUpBeforeWorkspaceSchemaMigration(): void {
-  const targetVersion = 3;
+  const targetVersion = 4;
   const version = Number((sqlite.prepare('PRAGMA user_version').get() as { user_version?: number }).user_version ?? 0);
   if (version >= targetVersion || !fs.existsSync(SQLITE_DB_PATH) || fs.statSync(SQLITE_DB_PATH).size === 0) return;
   const stamp = new Date().toISOString().replace(/[-:.]/g, '');
@@ -109,6 +120,23 @@ sqlite.exec(`
     created_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS notebook_archives (
+    id TEXT PRIMARY KEY,
+    code TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    period_label TEXT NOT NULL DEFAULT '',
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    total_pages INTEGER NOT NULL DEFAULT 160,
+    encoded_pages INTEGER NOT NULL DEFAULT 0,
+    storage_location TEXT NOT NULL DEFAULT 'Active Counter Desk',
+    status TEXT NOT NULL DEFAULT 'Prep',
+    verified_date TEXT,
+    verified_by TEXT,
+    notes TEXT,
+    created_at TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS upcoming_bills (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -166,7 +194,9 @@ sqlite.exec(`
     column_mapping_json TEXT NOT NULL DEFAULT '{}',
     sales_field_visibility TEXT NOT NULL DEFAULT '{}',
     inventory_field_visibility TEXT NOT NULL DEFAULT '{}',
-    keyboard_shortcuts TEXT NOT NULL DEFAULT '{}'
+    keyboard_shortcuts TEXT NOT NULL DEFAULT '{}',
+    reports_settings TEXT NOT NULL DEFAULT '{}',
+    notification_settings TEXT NOT NULL DEFAULT '{}'
   );
 
   CREATE TABLE IF NOT EXISTS utang_customers (
@@ -226,6 +256,8 @@ ensureColumn('workspace_settings', 'column_mapping_json', "TEXT NOT NULL DEFAULT
 ensureColumn('workspace_settings', 'sales_field_visibility', "TEXT NOT NULL DEFAULT '{}'");
 ensureColumn('workspace_settings', 'inventory_field_visibility', "TEXT NOT NULL DEFAULT '{}'");
 ensureColumn('workspace_settings', 'keyboard_shortcuts', "TEXT NOT NULL DEFAULT '{}'");
+ensureColumn('workspace_settings', 'reports_settings', "TEXT NOT NULL DEFAULT '{}'");
+ensureColumn('workspace_settings', 'notification_settings', "TEXT NOT NULL DEFAULT '{}'");
 
 export function newId(): string {
   return crypto.randomUUID();
@@ -371,4 +403,4 @@ function ensureLocalBootstrap(): void {
 ensureLocalBootstrap();
 
 // Increment only after every local schema migration and bootstrap step succeeds.
-sqlite.exec('PRAGMA user_version = 3');
+sqlite.exec('PRAGMA user_version = 4');

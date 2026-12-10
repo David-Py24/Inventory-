@@ -1,4 +1,5 @@
 import { LandingSection } from '../types';
+import { isWebRuntime } from '../api/client';
 
 const LANDING_SECTIONS: LandingSection[] = ['overview', 'features', 'download', 'docs'];
 
@@ -27,31 +28,19 @@ export function openLandingWindow(section: LandingSection = 'overview'): void {
   const baseUrl = `${window.location.origin}${window.location.pathname}`;
   const targetUrl = `${baseUrl}?window=landing${buildLandingHash(section)}`;
 
-  const width = Math.min(1320, Math.max(960, window.screen.availWidth - 120));
-  const height = Math.min(900, Math.max(680, window.screen.availHeight - 100));
-  const left = Math.max(0, Math.round((window.screen.availWidth - width) / 2));
-  const top = Math.max(0, Math.round((window.screen.availHeight - height) / 2));
-
-  const features = [
-    `width=${width}`,
-    `height=${height}`,
-    `left=${left}`,
-    `top=${top}`,
-    'menubar=no',
-    'toolbar=no',
-    'location=yes',
-    'status=no',
-    'resizable=yes',
-    'scrollbars=yes',
-  ].join(',');
-
-  const popup = window.open(targetUrl, 'tallyledger-landing-window', features);
-  if (popup) {
-    popup.focus();
+  // Desktop app: open the landing page in the system browser instead of an in-app window.
+  if (!isWebRuntime) {
+    if (window.tallyLedger?.openExternal) {
+      void window.tallyLedger.openExternal(targetUrl).catch(() => {
+        window.open(targetUrl, '_blank', 'noopener,noreferrer');
+      });
+      return;
+    }
+    window.open(targetUrl, '_blank', 'noopener,noreferrer');
     return;
   }
 
-  // Fallback if popup features are blocked
+  // Web app: open in another tab only (not a popup window).
   const tab = window.open(targetUrl, '_blank', 'noopener,noreferrer');
   if (!tab) {
     window.location.hash = buildLandingHash(section);

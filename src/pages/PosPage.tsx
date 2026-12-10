@@ -688,7 +688,7 @@ export const PosPage: React.FC<PosPageProps> = ({
                 <div className="mt-1.5 text-[20px] font-semibold tracking-tight text-[#2E5A36] tabular-nums leading-none">
                   {formatNumber(shiftStats.itemsSold)}
                 </div>
-                <div className="mt-1.5 text-[11px] text-[#7D8075]">synced with stock</div>
+                <div className="mt-1.5 text-[11px] text-[#7D8075]">updates stock automatically</div>
               </div>
 
               <div className="rounded-xl border border-[#E6E0D3] bg-[#FCFBF8] p-4">
@@ -795,7 +795,7 @@ export const PosPage: React.FC<PosPageProps> = ({
               <div className="mt-1.5 text-[20px] xl:text-[22px] font-semibold tracking-tight text-[#2E5A36] tabular-nums leading-none">
                 {formatNumber(shiftStats.itemsSold)}
               </div>
-              <div className="mt-1.5 text-[11px] text-[#7D8075]">synced with stock</div>
+              <div className="mt-1.5 text-[11px] text-[#7D8075]">updates stock automatically</div>
             </div>
 
             <div className="rounded-xl border border-[#E6E0D3] bg-[#FCFBF8] p-4">

@@ -5,12 +5,17 @@
   "author": "TallyLedger",
   "private": true,
   "version": "0.1.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/David-Py24/Inventory-.git"
+  },
   "main": "electron/main.cjs",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts --dev",
     "dev:web-test": "tsx scripts/dev-hosted-test.ts",
-    "build": "vite build && esbuild server.ts --bundle --platform=node --packages=external --format=esm --outfile=server.js",
+    "build": "vite build && npm run build:server",
+    "build:server": "esbuild server.ts --bundle --platform=node --packages=external --format=esm --outfile=server.js",
     "build:vercel-api": "esbuild server/index.ts --bundle --platform=node --packages=external --format=esm --outfile=server.vercel.js",
     "start": "node server.js",
     "preview": "vite preview",
@@ -26,7 +31,8 @@
     "desktop:preview": "node electron/dev.cjs",
     "electron:dev": "npm run build && electron .",
     "electron:build": "npm run build && electron-builder",
-    "desktop:build": "vite build --mode desktop && electron-builder --win nsis --publish never",
+    "desktop:build": "vite build --mode desktop && npm run build:server && electron-builder --win nsis --publish never",
+    "desktop:publish": "vite build --mode desktop && npm run build:server && electron-builder --win nsis --publish always",
     "dist": "npm run build && electron-builder --publish never"
   },
   "dependencies": {
@@ -104,7 +110,9 @@
       ]
     },
     "publish": {
-      "provider": "github"
+      "provider": "github",
+      "owner": "David-Py24",
+      "repo": "Inventory-"
     }
   },
   "allowScripts": {

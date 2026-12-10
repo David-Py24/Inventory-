@@ -3,7 +3,7 @@ import { Check, Download, Printer, QrCode, Share2, X } from 'lucide-react';
 import QRCode from 'qrcode';
 import { InventoryItem } from '../types';
 import { formatCurrency } from '../utils/format';
-import { getItemRetailPrice } from '../utils/qrCode';
+import { createInventoryItemQrPayload, getItemRetailPrice } from '../utils/qrCode';
 
 interface ProductQrModalProps {
   item: Pick<InventoryItem, 'id' | 'sku' | 'name' | 'unitCost' | 'unitPrice'> | null;
@@ -86,13 +86,20 @@ export const ProductQrModal: React.FC<ProductQrModalProps> = ({
 
   useEffect(() => {
     setShareStatus(null);
-    if (!item || !item.sku.trim()) {
+    if (!item) {
       setQrDataUrl('');
       return;
     }
 
     let cancelled = false;
-    void QRCode.toDataURL(item.sku.trim(), {
+    const payload = item.id && item.id !== 'preview'
+      ? createInventoryItemQrPayload(item.id)
+      : item.sku.trim();
+    if (!payload) {
+      setQrDataUrl('');
+      return;
+    }
+    void QRCode.toDataURL(payload, {
       width: 320,
       margin: 2,
       errorCorrectionLevel: 'M',
@@ -114,7 +121,7 @@ export const ProductQrModal: React.FC<ProductQrModalProps> = ({
 
   const retailPrice = getItemRetailPrice(item as InventoryItem);
   const priceText = formatCurrency(retailPrice);
-  const safeFilename = `${item.sku.trim().replace(/[^a-zA-Z0-9_-]/g, '_')}-qr-label.png`;
+  const safeFilename = `${item.name.trim().replace(/[^a-zA-Z0-9_-]/g, '_') || 'item'}-qr-label.png`;
 
   const handleDownload = async () => {
     if (!qrDataUrl) return;

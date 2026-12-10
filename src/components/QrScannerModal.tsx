@@ -21,6 +21,8 @@ interface QrScannerModalProps {
   helperText: string;
   placeholder?: string;
   suggestions?: QrSuggestion[];
+  qrOnly?: boolean;
+  continuous?: boolean;
   onClose: () => void;
   onScanCode: (code: string) => QrScanResult;
 }
@@ -41,6 +43,8 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
   helperText,
   placeholder = 'Scan or type code...',
   suggestions = [],
+  qrOnly = false,
+  continuous = false,
   onClose,
   onScanCode,
 }) => {
@@ -62,6 +66,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const lastScannedRef = useRef<{ value: string; at: number } | null>(null);
+  const lastCameraSeenRef = useRef(0);
 
   const stopCamera = useCallback(() => {
     if (streamRef.current) {
@@ -101,6 +106,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       setFeedback(result);
       if (result.ok) {
         setCode('');
+        if (!result.autoClose) window.setTimeout(() => inputRef.current?.focus(), 0);
         if (result.autoClose) {
           stopCamera();
           onClose();
@@ -117,6 +123,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       setFeedback(null);
       setCameraError(null);
       lastScannedRef.current = null;
+      lastCameraSeenRef.current = 0;
       return;
     }
     void refreshDevices();
@@ -174,6 +181,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       }
 
       setCameraActive(true);
+      window.setTimeout(() => inputRef.current?.focus(), 0);
       await refreshDevices();
     } catch (err) {
       setCameraError(
@@ -228,7 +236,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
 
     if (Detector) {
       const detector = new Detector({
-        formats: ['qr_code', 'ean_13', 'ean_8', 'code_128', 'code_39', 'upc_a', 'upc_e'],
+        formats: qrOnly ? ['qr_code'] : ['qr_code', 'ean_13', 'ean_8', 'code_128', 'code_39', 'upc_a', 'upc_e'],
       });
       try {
         const codes = await detector.detect(canvas);
@@ -243,7 +251,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     return (
       jsQR(image.data, image.width, image.height, { inversionAttempts: 'attemptBoth' })?.data ?? null
     );
-  }, []);
+  }, [qrOnly]);
 
   useEffect(() => {
     if (!cameraActive) return;
@@ -251,8 +259,24 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     const interval = window.setInterval(async () => {
       try {
         const value = await detectFromVideoFrame();
-        if (!value) return;
         const now = Date.now();
+        if (!value) {
+          if (continuous && lastCameraSeenRef.current && now - lastCameraSeenRef.current > 1300) {
+            lastScannedRef.current = null;
+            lastCameraSeenRef.current = 0;
+          }
+          return;
+        }
+        if (continuous) {
+          if (lastScannedRef.current?.value === value) {
+            lastCameraSeenRef.current = now;
+            return;
+          }
+          lastScannedRef.current = { value, at: now };
+          lastCameraSeenRef.current = now;
+          submitCode(value);
+          return;
+        }
         if (
           lastScannedRef.current &&
           lastScannedRef.current.value === value &&
@@ -268,7 +292,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     }, 350);
 
     return () => window.clearInterval(interval);
-  }, [cameraActive, detectFromVideoFrame, submitCode]);
+  }, [cameraActive, continuous, detectFromVideoFrame, submitCode]);
 
   const handleCaptureFrame = async () => {
     try {
@@ -276,7 +300,9 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       if (!value) {
         setFeedback({
           ok: false,
-          message: 'No QR or barcode detected in the frame. Center the code and try again.',
+          message: qrOnly
+            ? 'No QR code detected in the frame. Center the code and try again.'
+            : 'No QR or barcode detected in the frame. Center the code and try again.',
         });
         return;
       }
@@ -409,7 +435,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                 </div>
                 <div className="pointer-events-none absolute bottom-2 left-2 right-2 flex justify-center">
                   <span className="rounded-full bg-[#2C3327]/85 px-2.5 py-0.5 text-[10.5px] font-medium text-[#FCFBF8]">
-                    Align QR or barcode inside the frame
+                    {qrOnly ? 'Align QR code inside the frame' : 'Align QR or barcode inside the frame'}
                   </span>
                 </div>
               </div>

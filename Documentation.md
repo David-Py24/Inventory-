@@ -10,6 +10,92 @@ Last reviewed: 2026-11-25
 
 # Inventory Documentation & Progress Log
 
+## 2026-12-05 — Add permanent deletion from Sales, Inventory, and Reports
+
+- Added explicit permanent-delete actions for selected sales in Sales and Reports, plus batch inventory deletion. Sales deletion removes sale rows and linked sale movement rows, returns deducted stock, and blocks UTANG/PARTIAL records to protect the customer ledger. Inventory deletion removes the item, its movement history, and purchase receipt rows; historical sale snapshots remain and their inventory links are cleared.
+- Kept the existing Sales void action separate and updated local state so voided records remain visible in history. Permanent deletion requires a confirmation describing affected records.
+- Verification: `npm run build` passed (Vite renderer and Express bundle). `npm run lint` reports only the existing unrelated `src/pages/LandingPage.tsx:1669` error (`"changelog"` is not assignable to `LandingSection`). `git diff --check` passed; no live delete workflow was exercised.
+
+## 2026-12-04 — Require Sales Notebooks for new sales
+
+- Kept SQLite as the authoritative sales database. Direct and multi-item sale APIs, notebook CSV imports, POS, Quick Sale, and notebook fast entry now require a valid notebook ID; the ID and code are recorded with each sale. Notebook register views filter by ID, with a code fallback for older rows.
+- Renamed the notebook workspace to Sales Notebook and retained QR archives and entry reconciliation inside it. Creating a notebook in Electron creates `Documents/Sales Notebooks/<code> - <title>`; individual QR PNG and binder PDF exports are saved there. Browser exports continue through the browser download flow.
+- Verification: `npm run build` passed (Vite renderer and Express bundle). `npm run lint` still reports the existing unrelated error in `src/pages/LandingPage.tsx:1669` (`"changelog"` is not assignable to `LandingSection`). No live Electron file write or sale API interaction was exercised.
+
+## 2026-12-04 — Include current API routes in desktop builds
+
+- Diagnosed the batch delete 404 as a stale Electron backend bundle: the source router had `/sales/batch-void`, while `server.js` had last been generated on Dec 1 without that route.
+- Added a shared `build:server` script and made both normal and desktop builds regenerate the Express bundle. Regenerated local `server.js`.
+- Verification: `npm run build:server` passed; confirmed `server.js` contains `/sales/batch-void`. `git diff --check -- package.json` passed. An already running or installed app still needs a backend restart or rebuild/reinstall to load the new bundle.
+
+## 2026-12-04 — Add batch delete and tidy Sales and sidebar controls
+
+- Added a confirmed Delete selected action for selected sales. It follows the existing void behavior, restores deducted stock, preserves records as VOIDED, isolates notebook entries, and reports unsettled credit orders that were skipped.
+- Moved selected-sale actions onto a dedicated toolbar row below the filters. Moved Landing & Docs beside Settings and changed Night mode to an icon-only control above Dashboard with a divider.
+- Verification: `git diff --check` passed. `npm run lint` reports the unrelated `src/pages/LandingPage.tsx` error (`"changelog"` is not assignable to `LandingSection`). No UI interaction was exercised.
+
+## 2026-12-04 — Filter Sales by notebook
+
+- Added Notebook Archive to the channel filter and added an All notebooks selector populated from registered notebooks and notebook-linked sales. Selecting a notebook narrows the Sales table to its entries; unassigned notebook sales have a separate option when present.
+- Notebook QR system's View in Sales Ledger action now applies the notebook filter directly. Notebook sourced rows display as Notebook Archive in the channel column.
+- Verification: not run.
+
+## 2026-12-04 — Scope notebook sale voids to one notebook entry
+
+- Renamed each notebook's Entries section to Sales and added a per-entry void action with a confirmation that names the notebook. Added a notebook-scoped API endpoint that validates the sale's notebook code and voids only that row.
+- General sales voids now also keep NOTEBOOK_ARCHIVE rows single-entry, even if their metadata contains an order group ID. Ordinary multi-line sales retain grouped void behavior.
+- Verification: not run.
+
+## 2026-12-04 — Add an Inventory home for catalog and stock planning
+
+- Added an Inventory landing view with choices for the product catalog and stock planning tools. Added back-to-home navigation from both destinations and updated inventory keyboard shortcuts to open the catalog before acting.
+- Updated the Inventory guide to describe the two paths.
+- Verification: not run.
+
+## 2026-12-04 — Add a Sales home for register and notebook workflows
+
+- Added a Sales landing view with separate choices for the existing sales register and the notebook sales workspace. The notebook path opens the existing notebook selector, which supports opening or creating notebooks; the register has a back-to-home control.
+- Updated the Sales page guide to explain the two paths.
+- Verification: not run.
+
+## 2026-12-04 — Add batch archiving and restoring for sales
+
+- Added an Archived Sales view and order-level batch archive/restore actions. Selecting any line selects every line in that order; archive state is stored in existing sale metadata and does not change stock or payment history. Archived records remain in workspace data for reports.
+- Kept the existing void action as the separate correction flow that restores stock.
+- Verification: `npm run lint` was run and remains blocked by the existing `src/pages/LandingPage.tsx` type error (`"changelog"` is not assignable to `LandingSection`). No manual UI or API flow was exercised.
+
+## 2026-12-03 — Add the QR and name-based Quick Sale flow
+
+- Added a Quick Sale counter with continuous camera QR scanning, USB QR reader input, name-only inventory search, basket quantity controls, cash and UTANG checkout, and atomic multi-item order submission. The detailed Record Sale flow remains available.
+- New product QR labels encode the stable inventory item ID. Existing SKU-encoded QR labels remain readable during transition; cashier item search uses names only.
+- Verification: `git diff --check` passed. `npm run lint` reports one existing type error in `src/pages/LandingPage.tsx` (`"changelog"` is not assignable to `LandingSection`); no Quick Sale errors were reported. No camera, USB reader, or live sale flow was exercised.
+
+## 2026-12-03 — Add a persistent night mode toggle
+
+- Added a sidebar toggle for night mode and saved the preference in browser storage. The app's shared surface, text, and border colors follow the dark palette used by the login page.
+- Verification: not run.
+
+## 2026-12-01 — Migrate isolated workspaces to schema version 4
+
+- Fixed desktop login completing into a dashboard error when an existing local account workspace lacked the `notebook_archives` table. Workspace loading queries that table immediately after authentication.
+- Added an additive version 3→4 migration that creates `notebook_archives` in existing isolated workspaces before the schema compatibility check. The base SQLite schema now advances to version 4 after initialization.
+- Verification: `npm run lint` and `git diff --check` passed. Confirmed by read-only SQLite inspection that the existing local workspace was missing `notebook_archives` while the base database had it. A live API/Electron check could not run because Vite exited with `EPERM` while removing `node_modules/.vite/deps`.
+
+## 2026-12-01 — Start manual Google Drive backup support
+
+- Added a Google Drive backup/recovery plan and recorded the choice to keep desktop SQLite workspaces, visible Drive backup files, and the Supabase hosted workspace as distinct storage roles.
+- Added Electron main-process support for Google OAuth authorization code with PKCE, encrypted per-workspace refresh credentials, a visible `Inventory Backups` folder, dated SQLite upload, backup listing, and download. Settings now offers explicit connect, manual backup review/confirm, and restore selection with schema validation and a safety-copy path.
+- Added a confirmed cross-device restore mapping that keeps the signed-in local login and maps the backup's single workspace user into it; the source account password is not transferred. Google Drive authorization is not live until a Google OAuth desktop client ID and consent-screen configuration are provided. Shared-folder discovery and web Drive import are deferred. No automatic sync was added.
+- Verification: pending.
+
+## 2026-12-01 — Implement the local account isolation foundation
+
+- Added a separate local login registry and per-account SQLite workspace files for the Electron desktop runtime. Authenticated requests resolve the account's database through async-local request context; desktop local-account mode rejects non-local sessions and uses a per-install JWT secret.
+- Added first-run local administrator setup with a verified legacy snapshot and assign-existing/start-fresh choice, password recovery keys, admin account creation/reset, legacy identity reset-required import, and verified non-destructive account archival.
+- Added login/recovery and Settings UI for local account setup and management. Local SQLite exports include a manifest; restore validates account ownership/schema and creates a safety copy. Added SQLite file patterns to `.gitignore`.
+- Fixed desktop preview server reuse so it checks the local account API instead of trusting only a successful homepage response; this prevents an old running server from silently serving the new setup UI without its routes.
+- Verification: `npm run lint`, `npm run build`, `node --check electron/dev.cjs`, and `git diff --check` passed. The generated server bundle now contains `/api/auth/local/status` and `/api/auth/local/setup`. No live Electron/database migration check was run. Restart-time schema upgrades for existing account workspaces remain unfinished; the feature is still in progress.
+
 ## 2026-11-29 — Improve the Add Sale form layout
 
 - The Add/Edit Sale dialog now stays within the viewport and scrolls its form internally. The wider layout groups order details and items, shows added lines with their amounts, keeps inventory deduction visible for linked cart items, and previews the total across all order lines.

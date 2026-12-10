@@ -8,7 +8,7 @@ import { utangRouter } from './routes/utang.js';
 import { workspaceRouter } from './routes/workspace.js';
 import { backupRouter } from './routes/backup.js';
 import { errorHandler } from './middleware/errorHandler.js';
-import { authMiddleware } from './middleware/auth.js';
+import { authMiddleware, localWorkspaceContext } from './middleware/auth.js';
 import { persistentWorkspaceMiddleware } from './middleware/persistentWorkspace.js';
 
 export function createApp(options: { hostedWorkspace?: boolean } = {}) {
@@ -34,6 +34,7 @@ export function createApp(options: { hostedWorkspace?: boolean } = {}) {
   }
 
   app.use(authMiddleware);
+  if (!options.hostedWorkspace) app.use(localWorkspaceContext);
   if (options.hostedWorkspace) app.use(persistentWorkspaceMiddleware);
 
   app.use('/api', healthRouter);

@@ -1,5 +1,103 @@
 # Decision records
 
+## 2026-12-05 — Separate permanent deletion from voiding sales
+
+- **Decision:** Keep sale voiding as a reversible-history action and add separately confirmed permanent deletion in Sales and Reports. Permanent deletion removes linked sale movement rows, returns deducted stock, and refuses UTANG/PARTIAL sale rows. Inventory deletion removes the selected item and its inventory movement and purchase receipt rows while preserving sale snapshots.
+- **Reason:** Users need to remove unwanted database rows directly without confusing that action with voiding or archiving, while protecting stock and credit-ledger consistency.
+- **Consequences:** Sales and report totals recalculate after deletion. Historical sales remain after inventory item deletion with their snapshot fields and no active inventory link. Permanent deletes are not recoverable from the UI; users should use their existing database backup path for recovery.
+- **Status:** Implemented locally; production build passes. Live delete workflows remain unverified.
+
+## 2026-12-04 — Keep Sales Notebook data in SQLite and scope each sale by notebook ID
+
+- **Decision:** Keep the existing SQLite `sales` table authoritative. Require a registered notebook ID for every newly recorded or imported sale; store both its stable ID and code in sale metadata. Each Sales Notebook gets a folder under Documents for QR and export files.
+- **Reason:** Notebook-specific sales must remain isolated without creating separate databases or tables that complicate reports, restores, and backups.
+- **Consequences:** Server write routes validate the notebook before inserting sale rows. Existing unassigned and legacy code-linked rows remain readable. Electron saves individual notebook QR artifacts under `Documents/Sales Notebooks/<code> - <title>`; browser exports use the normal download flow because browsers cannot silently write to Documents.
+- **Status:** Implemented locally; production and desktop-device verification pending.
+
+## 2026-12-04 — Regenerate the Express bundle for desktop packaging
+
+- **Decision:** Desktop packaging must build the Electron renderer and regenerate the bundled Express server from `server.ts`. Keep the server bundle step shared by normal and desktop builds.
+- **Reason:** The packaged desktop app runs `server.js`; packaging a fresh renderer with an older backend bundle can show current UI while returning 404 for newly added API routes.
+- **Consequences:** `desktop:build` invokes `build:server` before packaging. Existing installed apps require a rebuild/reinstall to receive new routes.
+- **Status:** Implemented locally; `npm run build:server` passed and the generated bundle contains the batch void route.
+
+## 2026-12-04 — Batch sales delete uses the existing void behavior
+
+- **Decision:** Delete selected processes whole orders and uses the existing void semantics: restore deducted stock, mark sales VOIDED, and retain their records. Notebook archive rows remain isolated to one entry. Skip unsettled UTANG/PARTIAL orders and report them.
+- **Reason:** Support multi-select cleanup without bypassing inventory restoration, credit checks, or notebook isolation.
+- **Consequences:** The batch endpoint deduplicates selected lines into orders, applies each eligible order atomically, and returns per-order credit blockers. The UI confirms the void effect before submitting.
+- **Status:** Implemented locally; type check is blocked by an unrelated LandingPage error, and UI review is pending.
+
+## 2026-12-04 — Filter the sales ledger by notebook
+
+- **Decision:** Expose Notebook Archive as a virtual channel filter and provide a notebook selector in the Sales table toolbar. Selecting a registered or historically referenced notebook shows only its linked sales; expose unassigned notebook entries separately when present.
+- **Reason:** Let users inspect sales from one physical notebook without mixing entries from other notebooks.
+- **Consequences:** Derive notebook filters from both notebook records and sales metadata so historical entries remain filterable after a notebook record is removed. Notebook QR's View in Sales Ledger action should apply this filter.
+- **Status:** Implemented locally; UI verification pending.
+
+## 2026-12-04 — Void notebook sales one entry at a time within their notebook
+
+- **Decision:** Every notebook's Sales section can void an individual entry through a notebook-code-validated endpoint. `NOTEBOOK_ARCHIVE` rows are never expanded to other sales by shared order group metadata, including when voided from the general Sales ledger.
+- **Reason:** Voiding an entry in one notebook must not change records in another notebook.
+- **Consequences:** Notebook entries retain their row and are marked VOIDED; ordinary multi-item orders continue to void as a group. Notebook entry stock is not deducted by default, and any recorded stock deduction is restored only for the targeted row.
+- **Status:** Implemented locally; UI/API verification pending.
+
+## 2026-12-04 — Start Inventory from a workspace chooser
+
+- **Decision:** Inventory home offers two paths: the product catalog and the stock planning tools. Both destinations can return to Inventory home.
+- **Reason:** Give users a clear starting point for catalog maintenance versus stock planning, following the Sales workspace chooser pattern.
+- **Consequences:** Keep the catalog and existing stock planning tool as separate views inside Inventory; keyboard shortcuts that target catalog actions open the catalog first.
+- **Status:** Implemented locally; UI review pending.
+
+## 2026-12-04 — Start Sales from a workspace chooser
+
+- **Decision:** The Sales home offers two paths: the existing order register and the notebook sales workspace. Notebook Sales opens the notebook selector, where users can open an existing notebook or create a new one.
+- **Reason:** Separate everyday order management from entering and reconciling sales recorded in physical notebooks.
+- **Consequences:** Keep the existing register and notebook tools as separate destinations within Sales; preserve notebook QR deep links so they can open the selected notebook directly.
+- **Status:** Implemented locally; UI review pending.
+
+## 2026-12-04 — Archive old sales without changing their ledger effects
+
+- **Decision:** Sales archive is a reversible visibility state. Batch archive and restore operate on whole orders; archived sales remain in reports and retain stock, payment, and credit history. Keep void as the separate corrective action that reverses stock.
+- **Reason:** The user wants old sales kept for history while removing them from the active Sales list.
+- **Consequences:** Store archive metadata on every line in an order and keep it through workspace snapshots. Active Sales hides archived lines; the Archived Sales view can restore them.
+- **Status:** Implemented locally; UI/API verification pending.
+
+## 2026-12-03 — Use QR IDs and name search for Quick Sale
+
+- **Decision:** Provide a quick counter sale flow with continuous camera scanning and dedicated QR reader input. New product QR labels encode the stable inventory item ID; the cashier can also search inventory by item name. Keep reading existing SKU-based QR labels during transition.
+- **Reason:** The client uses QR labels and wants item lookup by product name instead of SKU or barcode search. Camera and dedicated reader support allow the same flow across mobile and counter hardware.
+- **Consequences:** Quick Sale adds scanned or selected items directly to a basket and records its lines as one stock-checked order. Cash checkout is the default; UTANG requires a selected ledger customer. The detailed sale form remains available for less common entry needs.
+- **Status:** Implemented locally; device and live checkout verification pending.
+
+## 2026-12-03 — Use the login palette for app night mode
+
+- **Decision:** Offer a persistent night mode toggle in the application sidebar and use the login page's olive-black, warm text, muted sage, and brass palette for the main workspace.
+- **Reason:** Keep the authenticated interface visually consistent with the existing account access design while allowing users to choose a darker workspace.
+- **Consequences:** Shared app surfaces, text, and borders use dark equivalents of the established light palette; the preference is stored locally per browser or desktop profile.
+- **Status:** Implemented locally; visual review pending.
+
+## 2026-12-01 — Version and migrate isolated SQLite workspaces
+
+- **Decision:** Advance the shared SQLite `user_version` when schema changes ship, and apply additive migrations to an account's isolated workspace before using it. Version 4 creates `notebook_archives` for workspaces created before that table existed.
+- **Reason:** The base schema and an isolated workspace can otherwise report the same version while containing different tables, causing dashboard requests to fail after login.
+- **Consequences:** Future schema releases need an ordered per-workspace migration before a workspace is used; migration code must preserve existing rows and advance the workspace version only after success.
+- **Status:** Version 3→4 implemented locally; broader migration coverage and older workspace verification remain open.
+
+## 2026-12-01 — Use Google Drive for user-controlled desktop backups
+
+- **Decision:** Keep desktop operational data in each local account's SQLite workspace and offer optional, manual, append-only backups in a visible `Inventory Backups` folder in the user's Google Drive. Use Google OAuth for Drive authorization only; it does not replace Inventory sign-in. Allow a reviewed restore on another desktop to map the backup into that device's signed-in local account. Keep the hosted web workspace persisted in Supabase, and treat importing a Drive backup into it as a separate reviewed operation.
+- **Reason:** Users understand backing up to their own Drive, can access the file outside Inventory, and can move a backup between devices without making Supabase the desktop backup file store. Drive is file storage, not a live multi-user database.
+- **Consequences:** Desktop backup and restore must verify source workspace metadata, map the local identity only after explicit transfer confirmation, enforce schema compatibility and SQLite integrity, preserve prior dated copies, make a safety copy before restore, and store OAuth refresh credentials securely on-device. Request the narrowest suitable Drive scope. Supabase RLS continues to protect Supabase data; Google Drive permissions govern Drive files. No background sync is enabled.
+- **Status:** Desktop OAuth, upload, list, same-device restore, and reviewed cross-device account mapping are implemented locally. Live authorization still needs Google OAuth client configuration. Shared-folder discovery is deferred. Plan: `Docs/Plan/Google Drive Backup and Recovery Plan.md`.
+
+## 2026-11-30 — Isolate offline local accounts with one SQLite workspace each
+
+- **Decision:** For the Electron desktop app, maintain a local account registry separate from operational data and map each local account to one workspace SQLite database. First-run setup creates a `LOCAL_ADMIN`; that admin creates/disables separate local accounts. Same-store staff continue to share the store workspace. Resolve protected requests with `AsyncLocalStorage` request context and a context-aware SQLite compatibility proxy, never a mutable active-database pointer. Keep one active local UI account across app instances, and keep desktop local-account mode Offline so it cannot fall through to the shared legacy DB. Provide offline recovery keys, non-destructive account archival, and account-scoped local export/restore. Legacy shared data requires a verified pre-migration backup and an explicit assign-to-admin or start-fresh choice. Hosted Online stays unchanged; cloud/off-device backup changes are out of scope.
+- **Reason:** Authentication in the current desktop architecture identifies a user but all users share one SQLite file and the same module-level connection. Separate local accounts need explicit data boundaries without silently splitting shared historical data.
+- **Consequences:** The DB access layer, auth lifecycle, renderer state, migration, and backup/restore paths need a coordinated implementation plan. This is a finalized product direction, not an implemented feature. Password-protected packaging and cloud storage remain separate future decisions.
+- **Status:** Active; implementation pending
+
 ## 2026-11-29 — Store multi-item orders as grouped sale lines and receive restocks by supplier
 
 - **Decision:** Keep the existing `sales` rows as the sale-line record and associate lines created in one checkout with a stable order group ID. Deduct all linked inventory within the same SQLite transaction. Receive restock lines together under a supplier and receipt number; persist hosted movement and receipt rows in the workspace JSON state.

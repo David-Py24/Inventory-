@@ -18,18 +18,31 @@ function stop(code = 0) {
   process.exitCode = code;
 }
 
-async function isServerReady() {
+async function probeServer() {
   try {
-    const response = await fetch(rendererUrl);
-    return response.ok;
+    const pageResponse = await fetch(rendererUrl);
+    if (!pageResponse.ok) return { ready: false, occupied: false };
+
+    const statusResponse = await fetch(`${rendererUrl}/api/auth/local/status`);
+    if (!statusResponse.ok) return { ready: false, occupied: true };
+    const status = await statusResponse.json();
+    return {
+      ready: typeof status.enabled === 'boolean' && typeof status.setupRequired === 'boolean',
+      occupied: true,
+    };
   } catch {
-    return false;
+    return { ready: false, occupied: false };
   }
 }
 
 async function startServerIfNeeded() {
-  // Reuse a server the developer already started (for example `npm run start`).
-  if (await isServerReady()) return;
+  // Reuse a server the developer already started (for example `npm run start`),
+  // but only when it has the local account API expected by this renderer.
+  const initialProbe = await probeServer();
+  if (initialProbe.ready) return;
+  if (initialProbe.occupied) {
+    throw new Error(`A server is already running at ${rendererUrl}, but it does not expose the current local account API. Close that server and restart the desktop preview.`);
+  }
 
   ownsServer = true;
   server = spawn(npmCommand, ['run', 'dev'], {
@@ -52,7 +65,7 @@ async function startServerIfNeeded() {
 
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline && !stopping) {
-    if (await isServerReady()) return;
+    if ((await probeServer()).ready) return;
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
   throw new Error(`Development server did not become ready at ${rendererUrl}. Check whether port ${previewPort} is available.`);

@@ -20,7 +20,10 @@ export function validateWorkspaceSnapshot(value: unknown): { snapshot?: Workspac
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return { error: 'A workspace snapshot is required.' };
   }
-  const record = value as Record<string, unknown>;
+  const record = { ...(value as Record<string, unknown>) };
+  if (record.notebookArchives === undefined) {
+    record.notebookArchives = [];
+  }
   for (const key of Object.keys(BACKUP_TABLES) as (keyof typeof BACKUP_TABLES)[]) {
     if (!Array.isArray(record[key]) || record[key].length > 100_000 || record[key].some((row) => !row || typeof row !== 'object' || Array.isArray(row))) {
       return { error: `Invalid snapshot table: ${key}.` };

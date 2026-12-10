@@ -3,6 +3,7 @@ import type {
   GoalItem,
   InventoryItem,
   MonthlyCashFlow,
+  NotebookArchive,
   SaleRecord,
   SinkingFund,
   TransactionRecord,
@@ -28,6 +29,14 @@ export interface HostedWorkspaceMergePreview {
   conflictCount: number;
   canMerge: boolean;
 }
+export interface LocalAccountStatus {
+  enabled: boolean;
+  setupRequired: boolean;
+  legacyDataAvailable: boolean;
+  legacyBackupAvailable?: boolean;
+  isLocalAdmin?: boolean;
+}
+export interface LocalAccountIdentity { accountId: string; workspaceId: string; name: string }
 const isDesktopRuntime = typeof window !== 'undefined' && window.tallyLedger?.platform === 'desktop';
 export const isWebRuntime = !isDesktopRuntime;
 
@@ -125,6 +134,7 @@ export interface WorkspacePayload {
   accounts: AccountRecord[];
   inventory: InventoryItem[];
   sales: SaleRecord[];
+  notebookArchives?: NotebookArchive[];
   bills: UpcomingBill[];
   sinkingFunds: SinkingFund[];
   goals: GoalItem[];
@@ -135,6 +145,73 @@ export interface WorkspacePayload {
 }
 
 export const api = {
+  getLocalAccountStatus: () => request<LocalAccountStatus>('/api/auth/local/status'),
+  getLocalAccountIdentity: () => request<LocalAccountIdentity>('/api/auth/local/identity'),
+
+  setupLocalAdmin: (payload: {
+    name: string; username: string; email?: string; password: string; legacyChoice: 'assign' | 'fresh';
+  }) => request<{ user: UserAccount; token: string; authMode: AuthMode; recoveryKey: string }>(
+    '/api/auth/local/setup', { method: 'POST', body: JSON.stringify(payload) }
+  ),
+
+  recoverLocalAccount: (payload: { identifier: string; recoveryKey: string; newPassword: string }) =>
+    request<{ ok: boolean; recoveryKey: string }>('/api/auth/local/recover', {
+      method: 'POST', body: JSON.stringify(payload),
+    }),
+
+  createLocalAccount: (payload: { name: string; username: string; email?: string; password: string }) =>
+    request<{ account: { id: string; workspaceId: string; name: string; username: string; email: string | null; status: string; isAdmin: boolean; createdAt: string }; recoveryKey: string }>(
+      '/api/auth/local/accounts', { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
+  resetLocalAccount: (id: string) => request<{ temporaryPassword: string; recoveryKey: string }>(
+    `/api/auth/local/accounts/${id}/reset`, { method: 'POST' }
+  ),
+
+  archiveLocalAccount: (id: string) => request<{ ok: boolean; exportFileName: string }>(
+    `/api/auth/local/accounts/${id}`, { method: 'DELETE', body: JSON.stringify({ confirmArchive: true }) }
+  ),
+
+  exportLocalWorkspaceSqlite: async () => {
+    const token = getAuthToken();
+    const response = await fetch('/api/auth/local/export', {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!response.ok) {
+      let message = `SQLite export failed (${response.status})`;
+      try { message = ((await response.json()) as { error?: string }).error ?? message; } catch { /* keep status */ }
+      throw new Error(message);
+    }
+    return {
+      file: await response.blob(),
+      manifest: {
+        schemaVersion: Number(response.headers.get('X-Schema-Version') ?? 0),
+        workspaceId: response.headers.get('X-Workspace-Id') ?? '',
+        exportedAt: response.headers.get('X-Exported-At') ?? new Date().toISOString(),
+      },
+    };
+  },
+
+  restoreLocalWorkspaceSqlite: async (file: Blob, transferToCurrentAccount = false) => {
+    const token = getAuthToken();
+    const response = await fetch(`/api/auth/local/restore${transferToCurrentAccount ? '?transferToCurrentAccount=1' : ''}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/vnd.tallyledger.sqlite',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: file,
+    });
+    if (!response.ok) {
+      let message = `SQLite restore failed (${response.status})`;
+      try { message = ((await response.json()) as { error?: string }).error ?? message; } catch { /* keep status */ }
+      throw new Error(message);
+    }
+    return (await response.json()) as { ok: boolean; safetyExportFileName: string };
+  },
+
+  getLocalAccounts: () => request<Array<{ id: string; workspace_id: string; name: string; username: string; email: string | null; status: string; is_admin: number; created_at: string; last_active: string | null }>>('/api/auth/local/accounts'),
+
   login: (
     identifier: string,
     password: string,
@@ -146,6 +223,7 @@ export const api = {
       token: string;
       authMode: AuthMode;
       syncedFromCloud?: boolean;
+      isLocalAdmin?: boolean;
     }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ identifier, password, mode, syncFromCloud }),
@@ -204,6 +282,10 @@ export const api = {
     request<void>(`/api/workspace/inventory/${id}`, {
       method: 'DELETE',
     }),
+  deleteInventoryItems: (itemIds: string[]) =>
+    request<{ deletedItemIds: string[] }>('/api/workspace/inventory/batch-delete', {
+      method: 'POST', body: JSON.stringify({ itemIds }),
+    }),
 
   // Sales
   addSale: (sale: Omit<SaleRecord, 'id'>, deductInventory: boolean) =>
@@ -225,9 +307,55 @@ export const api = {
     request<{ updatedInventory: InventoryItem[]; voidedSaleIds: string[] }>(`/api/workspace/sales/${id}`, {
       method: 'DELETE',
     }),
-  importNotebookSales: (importId: string, rows: Array<{ rowNumber: number; date: string; quantity: number; product: string; sales: number }>) =>
+  deleteSales: (saleIds: string[]) =>
+    request<{ updatedInventory: InventoryItem[]; voidedSaleIds: string[]; blockedOrders: Array<{ orderNumber: string; reason: string }> }>('/api/workspace/sales/batch-void', {
+      method: 'POST',
+      body: JSON.stringify({ saleIds }),
+    }),
+  permanentlyDeleteSales: (saleIds: string[]) =>
+    request<{ deletedSaleIds: string[]; updatedInventory: InventoryItem[] }>('/api/workspace/sales/permanent-delete', {
+      method: 'POST', body: JSON.stringify({ saleIds }),
+    }),
+  voidNotebookSale: (id: string, notebookCode: string) =>
+    request<{ updatedInventory: InventoryItem[]; voidedSaleIds: string[] }>(`/api/workspace/sales/${id}/notebook/${encodeURIComponent(notebookCode)}`, {
+      method: 'DELETE',
+    }),
+  archiveSales: (saleIds: string[], archived: boolean) =>
+    request<{ sales: SaleRecord[] }>('/api/workspace/sales/archive-batch', {
+      method: 'POST',
+      body: JSON.stringify({ saleIds, archived }),
+    }),
+  importNotebookSales: (importId: string, notebookId: string, rows: Array<{ rowNumber: number; date: string; quantity: number; product: string; sales: number }>) =>
     request<{ importId: string; imported: number; skipped: Array<{ row: number; reason: string }>; saleIds: string[] }>('/api/workspace/sales/notebook-import', {
-      method: 'POST', body: JSON.stringify({ importId, rows }),
+      method: 'POST', body: JSON.stringify({ importId, notebookId, rows }),
+    }),
+  importSalesToNotebooks: (saleIds: string[], notebookIds: string[]) =>
+    request<{ sales: SaleRecord[]; importedCount: number; skipped: Array<{ orderNumber: string; notebookCode: string; reason: string }> }>('/api/workspace/sales/import-to-notebooks', {
+      method: 'POST',
+      body: JSON.stringify({ saleIds, notebookIds }),
+    }),
+  transferSalesToNotebook: (saleIds: string[], targetNotebookId: string) =>
+    request<{ sales: SaleRecord[]; transferredCount: number; skipped: Array<{ orderNumber: string; reason: string }> }>('/api/workspace/sales/transfer-notebook', {
+      method: 'POST',
+      body: JSON.stringify({ saleIds, targetNotebookId }),
+    }),
+
+  // Sales Notebooks and their QR archive records
+  createNotebook: (nb: Omit<NotebookArchive, 'id' | 'createdAt'>) =>
+    request<NotebookArchive>('/api/workspace/notebooks', {
+      method: 'POST',
+      body: JSON.stringify(nb),
+    }),
+
+  updateNotebook: (nb: NotebookArchive) =>
+    request<NotebookArchive>(`/api/workspace/notebooks/${nb.id}`, {
+      method: 'PUT',
+      body: JSON.stringify(nb),
+    }),
+
+  deleteNotebook: (id: string) =>
+    request<void>(`/api/workspace/notebooks/${id}`, {
+      method: 'DELETE',
     }),
 
   // Bills, Funds, Goals

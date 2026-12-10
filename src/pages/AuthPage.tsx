@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Cloud, Eye, EyeOff, HardDrive, KeyRound, Mail, ShieldCheck, UserPlus } from 'lucide-react';
+import { Cloud, Eye, EyeOff, HardDrive, Mail, ShieldCheck, UserPlus } from 'lucide-react';
 import { UserRole } from '../types';
 import { isWebRuntime, type AuthMode } from '../api/client';
 
@@ -8,7 +8,15 @@ interface AuthPageProps {
   workspaceSubtitle: string;
   initialAuthMode?: AuthMode;
   isOnline?: boolean;
+  localSetupRequired?: boolean;
+  localAccountsEnabled?: boolean;
+  legacyDataAvailable?: boolean;
   onOpenLanding?: () => void;
+  onLocalSetup: (payload: {
+    name: string; username: string; email?: string; password: string; legacyChoice: 'assign' | 'fresh';
+  }) => Promise<{ ok: boolean; error?: string; recoveryKey?: string }>;
+  onCompleteLocalSetup: () => Promise<void>;
+  onLocalRecover: (payload: { identifier: string; recoveryKey: string; newPassword: string }) => Promise<{ ok: boolean; error?: string; recoveryKey?: string }>;
   onLogin: (
     identifier: string,
     password: string,
@@ -31,7 +39,13 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   workspaceSubtitle,
   initialAuthMode = 'offline',
   isOnline = true,
+  localSetupRequired = false,
+  localAccountsEnabled = false,
+  legacyDataAvailable = false,
   onOpenLanding,
+  onLocalSetup,
+  onCompleteLocalSetup,
+  onLocalRecover,
   onLogin,
   onSignUp,
 }) => {
@@ -48,6 +62,18 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [agreedTerms, setAgreedTerms] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [legacyChoice, setLegacyChoice] = useState<'assign' | 'fresh'>('assign');
+  const [recoveryKey, setRecoveryKey] = useState<string | null>(null);
+  const [recoveringLocalPassword, setRecoveringLocalPassword] = useState(false);
+  const [recoveryInputKey, setRecoveryInputKey] = useState('');
+  const [recoveryNewPassword, setRecoveryNewPassword] = useState('');
+  const [rotatedRecoveryKey, setRotatedRecoveryKey] = useState<string | null>(null);
+  const isLocalFirstRun = !isWebRuntime && authMode === 'offline' && localSetupRequired;
+  const canOfferSignup = isWebRuntime || authMode === 'online' || localSetupRequired;
+
+  useEffect(() => {
+    if (localSetupRequired && !isWebRuntime && authMode === 'offline') setMode('signup');
+  }, [localSetupRequired, authMode]);
 
   useEffect(() => {
     if (!isWebRuntime && !isOnline && authMode === 'online') {
@@ -66,6 +92,19 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     e.preventDefault();
     if (submitting) return;
     setError(null);
+    if (recoveryKey) return;
+    if (recoveringLocalPassword) {
+      if (!email.trim() || !recoveryInputKey.trim() || recoveryNewPassword.length < 8) {
+        setError('Enter your username/email, recovery key, and a new password of at least 8 characters.');
+        return;
+      }
+      setSubmitting(true);
+      const result = await onLocalRecover({ identifier: email.trim(), recoveryKey: recoveryInputKey.trim(), newPassword: recoveryNewPassword });
+      setSubmitting(false);
+      if (!result.ok) setError(result.error ?? 'Password recovery failed.');
+      else if (result.recoveryKey) setRotatedRecoveryKey(result.recoveryKey);
+      return;
+    }
 
     if (authMode === 'online' && !isOnline) {
       setError('No internet connection. Cloud sign-in/sign-up is temporarily disabled.');
@@ -94,8 +133,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       setError('Email address is required for Online (Cloud) registration.');
       return;
     }
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters.');
+    if (password.length < (isLocalFirstRun ? 8 : 6)) {
+      setError(`Password must be at least ${isLocalFirstRun ? 8 : 6} characters.`);
       return;
     }
     if (!agreedTerms) {
@@ -104,6 +143,16 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     }
 
     setSubmitting(true);
+    if (isLocalFirstRun) {
+      const result = await onLocalSetup({
+        name: name.trim(), username: username.trim(), email: email.trim() || undefined,
+        password, legacyChoice: legacyDataAvailable ? legacyChoice : 'fresh',
+      });
+      setSubmitting(false);
+      if (!result.ok) setError(result.error ?? 'Could not set up the local administrator.');
+      else if (result.recoveryKey) setRecoveryKey(result.recoveryKey);
+      return;
+    }
     const res = await onSignUp({
       name: name.trim(),
       username: username.trim() || undefined,
@@ -117,13 +166,6 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     if (!res.ok) {
       setError(res.error ?? 'Could not create account.');
     }
-  };
-
-  const fillAdminDemo = () => {
-    setMode('login');
-    setEmail(authMode === 'offline' ? 'admin' : 'admin@tallyledger.local');
-    setPassword('password123');
-    setError(null);
   };
 
   return (
@@ -152,13 +194,13 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           </span>
         </div>
 
-        <button
+        {canOfferSignup && !isLocalFirstRun && <button
           type="button"
           onClick={() => switchMode(mode === 'login' ? 'signup' : 'login')}
           className="rounded-full border border-[#B89260]/60 px-4 py-1.5 text-[10.5px] font-medium tracking-[0.16em] uppercase text-[#E6E2D8] hover:border-[#B89260] hover:bg-[#B89260]/15 transition-colors"
         >
           {mode === 'login' ? 'Sign Up' : 'Log In'}
-        </button>
+        </button>}
       </header>
 
       {/* Centered Two-Column Split Modal Panel */}
@@ -182,7 +224,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
               {/* Dual Square Icon Controls matching reference layout */}
               <div className="mt-8 flex items-center gap-3">
-                <button
+                {!isLocalFirstRun && <button
                   type="button"
                   onClick={() => switchMode('login')}
                   title="Switch to Log In"
@@ -194,9 +236,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   }`}
                 >
                   <ShieldCheck className="h-4 w-4" />
-                </button>
+                </button>}
 
-                <button
+                {canOfferSignup && !isLocalFirstRun && <button
                   type="button"
                   onClick={() => switchMode('signup')}
                   title="Switch to Sign Up"
@@ -208,18 +250,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   }`}
                 >
                   <UserPlus className="h-4 w-4" />
-                </button>
+                </button>}
 
-                {mode === 'login' && !isWebRuntime && (
-                  <button
-                    type="button"
-                    onClick={fillAdminDemo}
-                    className="ml-1 inline-flex items-center gap-1.5 text-[11px] font-medium tracking-[0.06em] text-[#8E9285] hover:text-[#B89260] transition-colors"
-                  >
-                    <KeyRound className="h-3.5 w-3.5" />
-                    <span>Fill Admin Demo</span>
-                  </button>
-                )}
               </div>
             </div>
 
@@ -227,7 +259,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             <div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10.5px] font-medium tracking-[0.18em] uppercase text-[#7E8276]">
-                  {mode === 'login'
+                  {isLocalFirstRun
+                    ? 'Create local administrator'
+                    : mode === 'login'
                     ? `Log in to ${storeName}`
                     : `Sign me up for ${storeName}`}
                 </span>
@@ -240,6 +274,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     <span className="inline-flex items-center gap-2">
                       <Cloud className="h-3 w-3" /> Web workspace · Online
                     </span>
+                  </div>
+                ) : localAccountsEnabled ? (
+                  <div className="border border-[#2D3227] bg-[#1D2019] px-3 py-2 text-[11px] text-[#B8B6AC]">
+                    <span className="inline-flex items-center gap-2"><HardDrive className="h-3 w-3" /> Private local workspace · Offline</span>
                   </div>
                 ) : (
                 <div
@@ -287,14 +325,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 )}
                 <p className="mt-1.5 text-[11px] text-[#7E8276]">
                   {isWebRuntime
-                    ? 'Sign-in and workspace requests use the online service.'
+                    ? 'Sign-in and store data use the online service.'
                     : authMode === 'offline'
-                    ? 'Uses local SQLite on this device. Works without internet.'
-                    : 'Verifies with Supabase PostgreSQL and supports cloud restore.'}
+                    ? 'Saved on this computer. Works without internet.'
+                    : 'Connects to your online store account and supports cloud backups.'}
                 </p>
                 {!isOnline && (
                   <p className="mt-1.5 text-[11px] text-[#F1B8B3]">
-                    You are offline. Cloud sign-in/sign-up is temporarily disabled until you reconnect.
+                    You are offline. Online sign-in is unavailable until you reconnect.
                   </p>
                 )}
 
@@ -306,10 +344,16 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                       onChange={(e) => setSyncFromCloud(e.target.checked)}
                       className="h-3.5 w-3.5 accent-[#B89260]"
                     />
-                    <span>Sync latest workspace from cloud on sign-in</span>
+                    <span>Update with my latest online data when signing in</span>
                   </label>
                 )}
               </div>
+
+              {isLocalFirstRun && !recoveryKey && (
+                <p className="mt-4 border border-[#3B4034] bg-[#1D2019] px-3 py-2 text-[11.5px] leading-relaxed text-[#B8B6AC]">
+                  Set up the primary store owner account. This password is saved on this computer and is separate from any online login.
+                </p>
+              )}
 
               {error && (
                 <div
@@ -320,7 +364,30 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 </div>
               )}
 
-              <form onSubmit={handleSubmit} className="mt-6 space-y-5">
+              {recoveryKey || rotatedRecoveryKey ? (
+                <div className="mt-6 space-y-5" role="status">
+                  <h2 className="text-[15px] font-medium text-[#F5F2EB]">Save your recovery key</h2>
+                  <p className="text-[12px] leading-relaxed text-[#B8B6AC]">This key is shown once. Keep it somewhere private; it can reset this account's password if you forget it.</p>
+                  <code className="block select-all break-all border border-[#3B4034] bg-[#1D2019] p-4 text-center text-[16px] tracking-[0.12em] text-[#E6E2D8]">{recoveryKey ?? rotatedRecoveryKey}</code>
+                  <button type="button" onClick={() => void navigator.clipboard?.writeText(recoveryKey ?? rotatedRecoveryKey ?? '')} className="text-[11.5px] text-[#B89260] hover:text-[#E6E2D8]">Copy recovery key</button>
+                  {recoveryKey ? (
+                    <button type="button" onClick={() => void onCompleteLocalSetup()} className="block rounded-full border border-[#B89260] px-7 py-2.5 text-[10.5px] font-semibold tracking-[0.16em] uppercase text-[#F5F2EB] hover:bg-[#B89260] hover:text-[#161813]">I saved it — continue</button>
+                  ) : (
+                    <button type="button" onClick={() => { setRotatedRecoveryKey(null); setRecoveringLocalPassword(false); setError(null); }} className="block text-[11.5px] text-[#8E9285] underline">Return to sign in</button>
+                  )}
+                </div>
+              ) : recoveringLocalPassword ? (
+                <form onSubmit={handleSubmit} className="mt-6 space-y-5">
+                  <p className="text-[12px] leading-relaxed text-[#B8B6AC]">Enter your one-time recovery key and choose a new password. A replacement recovery key will be shown once.</p>
+                  <input type="text" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="Username or Email" autoComplete="username" className="w-full border-0 border-b border-[#34392E] bg-transparent pb-2.5 pt-1 text-[13.5px] text-[#F5F2EB] placeholder-[#6B7064]" />
+                  <input type="text" required value={recoveryInputKey} onChange={(event) => setRecoveryInputKey(event.target.value)} placeholder="Recovery key" autoComplete="off" className="w-full border-0 border-b border-[#34392E] bg-transparent pb-2.5 pt-1 text-[13.5px] text-[#F5F2EB] placeholder-[#6B7064]" />
+                  <input type="password" required minLength={8} value={recoveryNewPassword} onChange={(event) => setRecoveryNewPassword(event.target.value)} placeholder="New password (8+ characters)" autoComplete="new-password" className="w-full border-0 border-b border-[#34392E] bg-transparent pb-2.5 pt-1 text-[13.5px] text-[#F5F2EB] placeholder-[#6B7064]" />
+                  <div className="flex items-center gap-4">
+                    <button type="submit" disabled={submitting} className="rounded-full border border-[#B89260] px-7 py-2.5 text-[10.5px] font-semibold tracking-[0.16em] uppercase text-[#F5F2EB]">{submitting ? 'Resetting…' : 'Reset password'}</button>
+                    <button type="button" onClick={() => { setRecoveringLocalPassword(false); setError(null); }} className="text-[11.5px] text-[#8E9285] underline">Cancel</button>
+                  </div>
+                </form>
+              ) : <form onSubmit={handleSubmit} className="mt-6 space-y-5">
                 {mode === 'signup' && (
                   <>
                     <div>
@@ -355,6 +422,20 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                       />
                     </div>
                   </>
+                )}
+
+                {isLocalFirstRun && legacyDataAvailable && (
+                  <fieldset className="space-y-3 border border-[#2D3227] p-3">
+                    <legend className="px-1 text-[10.5px] font-medium tracking-[0.12em] uppercase text-[#9A9E92]">Existing workspace data found</legend>
+                    <label className="flex gap-2 text-[11.5px] leading-relaxed text-[#B8B6AC]">
+                      <input type="radio" name="legacy-choice" checked={legacyChoice === 'assign'} onChange={() => setLegacyChoice('assign')} className="mt-0.5 accent-[#B89260]" />
+                      <span>Use the existing workspace for this administrator.</span>
+                    </label>
+                    <label className="flex gap-2 text-[11.5px] leading-relaxed text-[#B8B6AC]">
+                      <input type="radio" name="legacy-choice" checked={legacyChoice === 'fresh'} onChange={() => setLegacyChoice('fresh')} className="mt-0.5 accent-[#B89260]" />
+                      <span>Start with an empty workspace; keep the old data in a backup for later export.</span>
+                    </label>
+                  </fieldset>
                 )}
 
                 <div className="relative">
@@ -392,10 +473,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     id="auth-password"
                     type={showPassword ? 'text' : 'password'}
                     required
-                    minLength={mode === 'signup' ? 6 : undefined}
+                    minLength={mode === 'signup' ? (isLocalFirstRun ? 8 : 6) : undefined}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder={mode === 'signup' ? 'Password (min 6 chars)' : 'Password'}
+                    placeholder={mode === 'signup' ? `Password (min ${isLocalFirstRun ? 8 : 6} chars)` : 'Password'}
                     className="w-full border-0 border-b border-[#34392E] bg-transparent pb-2.5 pt-1 pr-7 text-[13.5px] text-[#F5F2EB] placeholder-[#6B7064] focus:border-[#B89260] focus:outline-none transition-colors"
                   />
                   <button
@@ -412,7 +493,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   </button>
                 </div>
 
-                {mode === 'signup' && (
+                {mode === 'signup' && !isLocalFirstRun && (
                   <div className="grid grid-cols-2 gap-4">
                     <div>
                       <label htmlFor="auth-role" className="sr-only">
@@ -452,7 +533,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   </div>
                 )}
 
-                {mode === 'signup' && (
+                {mode === 'signup' && !isLocalFirstRun && (
                   <label className="flex items-center gap-2.5 pt-1 cursor-pointer select-none">
                     <input
                       type="checkbox"
@@ -472,18 +553,21 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     type="submit"
                     className="rounded-full border border-[#B89260] px-7 py-2.5 text-[10.5px] font-semibold tracking-[0.16em] uppercase text-[#F5F2EB] hover:bg-[#B89260] hover:text-[#161813] transition-colors"
                   >
-                    {mode === 'login' ? 'Log In' : 'Create Account'}
+                    {isLocalFirstRun ? 'Create Administrator' : mode === 'login' ? 'Log In' : 'Create Account'}
                   </button>
 
-                  <button
+                  {canOfferSignup && !isLocalFirstRun && <button
                     type="button"
                     onClick={() => switchMode(mode === 'login' ? 'signup' : 'login')}
                     className="text-[11.5px] text-[#8E9285] hover:text-[#E6E2D8] transition-colors"
                   >
                     {mode === 'login' ? 'Create an account →' : 'Already registered? Log in →'}
-                  </button>
+                  </button>}
                 </div>
-              </form>
+              </form>}
+              {localAccountsEnabled && authMode === 'offline' && mode === 'login' && !localSetupRequired && !recoveringLocalPassword && (
+                <button type="button" onClick={() => { setRecoveringLocalPassword(true); setError(null); }} className="mt-4 text-[11.5px] text-[#8E9285] underline hover:text-[#E6E2D8]">Forgot local password? Use recovery key</button>
+              )}
             </div>
           </div>
         </div>

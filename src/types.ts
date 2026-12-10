@@ -1,6 +1,10 @@
 export type PageRoute = 'dashboard' | 'inventory' | 'sales' | 'reports' | 'accounts' | 'settings' | 'profile';
 
-export type LandingSection = 'overview' | 'features' | 'download' | 'docs';
+export type LandingSection =
+  | 'overview'
+  | 'features'
+  | 'download'
+  | 'docs';
 
 export type TimeframeKey = 'this_month' | 'last_month' | 'quarter' | 'ytd';
 
@@ -19,6 +23,38 @@ export type InventoryColumnKey =
   | 'status';
 
 export type InventoryColumnLabels = Partial<Record<InventoryColumnKey, string>>;
+
+export type ReportsTimelinePreset =
+  | 'weekly'
+  | 'this_month'
+  | 'last_month'
+  | 'quarter'
+  | 'ytd'
+  | 'all_time'
+  | 'custom';
+
+export type ReportsStatusScope = 'all' | 'completed';
+
+export interface ReportsSettings {
+  defaultTimeline: ReportsTimelinePreset;
+  customStart?: string;
+  customEnd?: string;
+  statusScope: ReportsStatusScope;
+  channelFilter: 'All' | SaleChannel;
+  includeInventoryMovement: boolean;
+  accentColor?: string;
+  titlePrefix?: string;
+  websiteLabel?: string;
+}
+
+export interface NotificationSettings {
+  pushEnabled: boolean;
+  storeReportUpdates: boolean;
+  appUpdateAlerts: boolean;
+  reportDigestFrequency: 'realtime' | 'daily' | 'weekly';
+  durationSeconds?: number;
+  lastSeenChangelogId?: string;
+}
 
 export interface WorkspaceSettings {
   inventoryColumnLabels?: InventoryColumnLabels;
@@ -39,6 +75,8 @@ export interface WorkspaceSettings {
   salesFieldVisibility?: Partial<Record<SalesFieldKey, boolean>>;
   inventoryFieldVisibility?: Partial<Record<InventoryFieldKey, boolean>>;
   keyboardShortcuts?: Partial<Record<ShortcutAction, string>>;
+  reportsSettings?: ReportsSettings;
+  notificationSettings?: NotificationSettings;
   rbacEnabled?: boolean;
   rbacPermissions?: RbacRolePermissions;
 }
@@ -247,4 +285,23 @@ export interface PosOrder {
   amountTendered: number;
   changeDue: number;
   items: PosOrderItem[];
+}
+
+export type NotebookArchiveStatus = 'Prep' | 'Encoding' | 'Validated' | 'Reconciled';
+
+export interface NotebookArchive {
+  id: string;
+  code: string;
+  title: string;
+  periodLabel: string;
+  startDate: string;
+  endDate: string;
+  totalPages: number;
+  encodedPages: number;
+  storageLocation: string;
+  status: NotebookArchiveStatus;
+  verifiedDate?: string;
+  verifiedBy?: string;
+  notes?: string;
+  createdAt: string;
 }

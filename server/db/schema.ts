@@ -122,6 +122,14 @@ export const workspaceSettings = pgTable('workspace_settings', {
     .$type<Record<string, string>>()
     .notNull()
     .default(sql`'{}'::jsonb`),
+  reportsSettings: jsonb('reports_settings')
+    .$type<Record<string, unknown>>()
+    .notNull()
+    .default(sql`'{}'::jsonb`),
+  notificationSettings: jsonb('notification_settings')
+    .$type<Record<string, unknown>>()
+    .notNull()
+    .default(sql`'{}'::jsonb`),
 });
 
 // Starter MVP: master product catalog
@@ -217,4 +225,21 @@ export const webWorkspaceState = pgTable('web_workspace_state', {
   workspaceId: text('workspace_id').primaryKey(),
   payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const notebookArchives = pgTable('notebook_archives', {
+  id: text('id').primaryKey(),
+  code: text('code').notNull().unique(),
+  title: text('title').notNull(),
+  periodLabel: text('period_label').notNull().default(''),
+  startDate: text('start_date').notNull(),
+  endDate: text('end_date').notNull(),
+  totalPages: integer('total_pages').notNull().default(160),
+  encodedPages: integer('encoded_pages').notNull().default(0),
+  storageLocation: text('storage_location').notNull().default('Active Counter Desk'),
+  status: text('status').notNull().default('Prep'),
+  verifiedDate: text('verified_date'),
+  verifiedBy: text('verified_by'),
+  notes: text('notes'),
+  createdAt: text('created_at').notNull(),
 });

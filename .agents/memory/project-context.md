@@ -18,6 +18,7 @@ Inventory management web application with a React frontend and an Express/Drizzl
 - Main workspace inventory, sales, settings, and utang ledger operate from SQLite; their PostgreSQL backup mirror is managed by Drizzle. The separate PostgreSQL `products`/`inventory_batches` starter subsystem is not yet consolidated with workspace `inventory_items`.
 - Sales orders can contain multiple `sales` line rows linked by an order group ID. Supplier restock receipts update active workspace inventory; hosted movement and receipt history is preserved as sidecar data in `web_workspace_state`.
 - Root `supabase/` contains the Supabase CLI project config for linking and backup commands; CLI migrations and seeding are disabled so Drizzle remains the single migration source.
+- Desktop Google Drive backup support is being added as an optional manual destination for per-local-account SQLite snapshots. Supabase continues to persist the hosted web workspace; Google Drive files do not sync automatically or grant access to Supabase data. Live Drive authorization requires the app's Google OAuth desktop client configuration.
 - Sibling repositories: 0 page-focused or module projects, each with its own Git history where applicable.
 - Shared assets and archives: workspace-level `Assets/` and `Backups/`.
 - Root `Documentation.md` is the dated progress and changelog file.

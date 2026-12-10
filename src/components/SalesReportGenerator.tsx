@@ -30,6 +30,7 @@ interface SalesReportGeneratorProps {
   sales: SaleRecord[];
   inventory: InventoryItem[];
   storeName?: string;
+  initialConfig?: Partial<SalesReportConfig>;
   onClose: () => void;
 }
 
@@ -53,11 +54,13 @@ export const SalesReportGenerator: React.FC<SalesReportGeneratorProps> = ({
   sales,
   inventory,
   storeName = 'TallyLedger',
+  initialConfig,
   onClose,
 }) => {
-  const [config, setConfig] = useState<SalesReportConfig>(() =>
-    getDefaultSalesReportConfig(sales, storeName)
-  );
+  const [config, setConfig] = useState<SalesReportConfig>(() => ({
+    ...getDefaultSalesReportConfig(sales, storeName),
+    ...initialConfig,
+  }));
   const [customInsights, setCustomInsights] = useState<string[] | null>(null);
   const [customChallenges, setCustomChallenges] = useState<string[] | null>(null);
   const [customNextSteps, setCustomNextSteps] = useState<string[] | null>(null);

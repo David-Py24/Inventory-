@@ -23,12 +23,12 @@ const ROLE_CAPABILITIES: Record<UserRole, string[]> = {
   Admin: [
     'Full access to Financial Dashboard, Inventory, Reports & Settings',
     'Create, edit, suspend, or remove team & administrator accounts',
-    'Export or restore workspace JSON backups and reset ledger state',
+    'Back up or restore store data and reset records',
   ],
   Manager: [
     'Manage Inventory items, reorder points, and stock adjustments',
-    'View Financial Dashboard, Cash Flow, and downloadable CSV Reports',
-    'Update personal profile details and account security credentials',
+    'View Financial Dashboard, Cash Flow, and downloadable spreadsheet (CSV) Reports',
+    'Update personal profile details and account password',
   ],
   Staff: [
     'View Financial Dashboard summaries and update inventory quantities',
@@ -234,7 +234,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
           <div>
             <h2 className="text-[14px] font-semibold text-[#23281E]">Personal & Role Information</h2>
             <p className="mt-0.5 text-[12.5px] text-[#6E7166]">
-              Changes sync immediately to your active session and user directory record.
+              Changes are saved immediately to your profile.
             </p>
           </div>
           {profileSaved && (

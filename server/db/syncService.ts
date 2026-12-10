@@ -463,6 +463,8 @@ export async function pushSqliteToCloud() {
             salesFieldVisibility: JSON.parse(String(ws.sales_field_visibility || '{}')),
             inventoryFieldVisibility: JSON.parse(String(ws.inventory_field_visibility || '{}')),
             keyboardShortcuts: JSON.parse(String(ws.keyboard_shortcuts || '{}')),
+            reportsSettings: JSON.parse(String(ws.reports_settings || '{}')),
+            notificationSettings: JSON.parse(String(ws.notification_settings || '{}')),
           })
           .onConflictDoUpdate({
             target: workspaceSettings.id,
@@ -485,6 +487,8 @@ export async function pushSqliteToCloud() {
               salesFieldVisibility: JSON.parse(String(ws.sales_field_visibility || '{}')),
               inventoryFieldVisibility: JSON.parse(String(ws.inventory_field_visibility || '{}')),
               keyboardShortcuts: JSON.parse(String(ws.keyboard_shortcuts || '{}')),
+              reportsSettings: JSON.parse(String(ws.reports_settings || '{}')),
+              notificationSettings: JSON.parse(String(ws.notification_settings || '{}')),
             },
           });
       }
@@ -739,8 +743,8 @@ export async function pullCloudToSqlite() {
         default_timeframe, budget_cycle_day, default_reorder_point,
         low_stock_alerts, include_bills_in_safe_to_spend, inventory_column_labels,
         business_type, require_customer_name, require_sale_status, enable_unit_conversions, column_mapping_json
-        , sales_field_visibility, inventory_field_visibility, keyboard_shortcuts
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        , sales_field_visibility, inventory_field_visibility, keyboard_shortcuts, reports_settings, notification_settings
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
     for (const ws of cloudData.cloudSettings) {
       insWs.run(
@@ -762,7 +766,9 @@ export async function pullCloudToSqlite() {
         JSON.stringify(ws.columnMappingJson ?? {}),
         JSON.stringify(ws.salesFieldVisibility ?? {}),
         JSON.stringify(ws.inventoryFieldVisibility ?? {}),
-        JSON.stringify(ws.keyboardShortcuts ?? {})
+        JSON.stringify(ws.keyboardShortcuts ?? {}),
+        JSON.stringify(ws.reportsSettings ?? {}),
+        JSON.stringify(ws.notificationSettings ?? {})
       );
     }
   });

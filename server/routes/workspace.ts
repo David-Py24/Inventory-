@@ -24,6 +24,14 @@ function isValidMoney(value: unknown): boolean {
   return Number.isFinite(number) && number >= 0 && Number.isInteger(number * 100);
 }
 
+function requireSalesNotebook(notebookId: unknown): { id: string; code: string } {
+  const id = String(notebookId ?? '').trim();
+  if (!id) throw new HttpError(400, 'Create or select a Sales Notebook before recording sales');
+  const row = sqlite.prepare('SELECT id, code FROM notebook_archives WHERE id = ?').get(id) as { id: string; code: string } | undefined;
+  if (!row) throw new HttpError(404, 'Selected Sales Notebook was not found');
+  return row;
+}
+
 function makeSyntheticSku(name: string, exceptId?: string): string {
   const slug = name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 36) || 'ITEM';
   let sku = `GEN-ST01-${slug}`;
@@ -103,11 +111,31 @@ function formatSaleRow(row: Record<string, unknown>) {
   };
 }
 
+function formatNotebookArchiveRow(row: Record<string, unknown>) {
+  return {
+    id: String(row.id),
+    code: String(row.code),
+    title: String(row.title),
+    periodLabel: String(row.period_label ?? ''),
+    startDate: String(row.start_date),
+    endDate: String(row.end_date),
+    totalPages: Number(row.total_pages ?? 160),
+    encodedPages: Number(row.encoded_pages ?? 0),
+    storageLocation: String(row.storage_location ?? 'Active Counter Desk'),
+    status: String(row.status ?? 'Prep'),
+    ...(row.verified_date ? { verifiedDate: String(row.verified_date) } : {}),
+    ...(row.verified_by ? { verifiedBy: String(row.verified_by) } : {}),
+    ...(row.notes ? { notes: String(row.notes) } : {}),
+    createdAt: String(row.created_at),
+  };
+}
+
 workspaceRouter.get('/', requireAuth, (_req, res, next) => {
   try {
     const accountRows = sqlite.prepare('SELECT * FROM accounts ORDER BY name ASC').all();
     const inventoryRows = sqlite.prepare('SELECT * FROM inventory_items ORDER BY name ASC').all();
     const saleRows = sqlite.prepare('SELECT * FROM sales ORDER BY created_at DESC').all();
+    const notebookRows = sqlite.prepare('SELECT * FROM notebook_archives ORDER BY created_at DESC').all();
     const billRows = sqlite.prepare('SELECT * FROM upcoming_bills').all();
     const fundRows = sqlite.prepare('SELECT * FROM sinking_funds').all();
     const goalRows = sqlite.prepare('SELECT * FROM goals').all();
@@ -130,6 +158,7 @@ workspaceRouter.get('/', requireAuth, (_req, res, next) => {
       })),
       inventory: inventoryRows.map(formatInventoryRow),
       sales: saleRows.map(formatSaleRow),
+      notebookArchives: notebookRows.map(formatNotebookArchiveRow),
       bills: billRows.map((b) => ({
         id: String(b.id),
         name: String(b.name),
@@ -198,6 +227,8 @@ workspaceRouter.get('/', requireAuth, (_req, res, next) => {
             salesFieldVisibility: JSON.parse(String(rawSettings.sales_field_visibility || '{}')),
             inventoryFieldVisibility: JSON.parse(String(rawSettings.inventory_field_visibility || '{}')),
             keyboardShortcuts: JSON.parse(String(rawSettings.keyboard_shortcuts || '{}')),
+            reportsSettings: JSON.parse(String(rawSettings.reports_settings || '{}')),
+            notificationSettings: JSON.parse(String(rawSettings.notification_settings || '{}')),
           }
         : null,
     });
@@ -449,11 +480,42 @@ workspaceRouter.post('/inventory/:id/break-pack', requireAuth, (req, res, next) 
   }
 });
 
+function hardDeleteInventoryItems(ids: string[]): string[] {
+  return withSqliteTransaction(() => {
+    const deleted: string[] = [];
+    const uniqueIds = [...new Set(ids)];
+    const selected = new Set(uniqueIds);
+    for (const id of uniqueIds) {
+      if (!sqlite.prepare('SELECT id FROM inventory_items WHERE id = ?').get(id)) throw new HttpError(404, `inventory item ${id} not found`);
+    }
+    for (const id of uniqueIds) {
+      const childRows = sqlite.prepare('SELECT id FROM inventory_items WHERE parent_product_id = ?').all(id) as Array<{ id: string }>;
+      for (const child of childRows) {
+        if (!selected.has(child.id)) sqlite.prepare('UPDATE inventory_items SET parent_product_id = NULL, conversion_factor = 1 WHERE id = ?').run(child.id);
+      }
+      sqlite.prepare('DELETE FROM inventory_movements WHERE inventory_item_id = ?').run(id);
+      sqlite.prepare('DELETE FROM purchase_receipts WHERE inventory_item_id = ?').run(id);
+      sqlite.prepare('DELETE FROM inventory_items WHERE id = ?').run(id);
+      deleted.push(id);
+    }
+    return deleted;
+  });
+}
+
+workspaceRouter.post('/inventory/batch-delete', requireAuth, (req, res, next) => {
+  try {
+    const ids = req.body?.itemIds;
+    if (!Array.isArray(ids) || ids.length === 0 || ids.length > 5000 || ids.some((id) => typeof id !== 'string' || !id.trim())) {
+      throw new HttpError(400, 'itemIds must contain between 1 and 5000 item IDs');
+    }
+    res.json({ deletedItemIds: hardDeleteInventoryItems(ids) });
+  } catch (err) { next(err); }
+});
+
 workspaceRouter.delete('/inventory/:id', requireAuth, (req, res, next) => {
   try {
     const { id } = req.params;
-    const result = sqlite.prepare('DELETE FROM inventory_items WHERE id = ?').run(id);
-    if (Number(result.changes) === 0) throw new HttpError(404, 'inventory item not found');
+    hardDeleteInventoryItems([id]);
     res.status(204).send();
   } catch (err) {
     next(err);
@@ -464,6 +526,7 @@ workspaceRouter.delete('/inventory/:id', requireAuth, (req, res, next) => {
 workspaceRouter.post('/sales/batch', requireAuth, (req, res, next) => {
   try {
     const b = req.body ?? {};
+    const notebook = requireSalesNotebook(b.extraMetadata?.notebookId);
     const lines = Array.isArray(b.items) ? b.items as Array<Record<string, unknown>> : [];
     if (!String(b.orderNumber ?? '').trim() || lines.length < 1 || lines.length > 100) throw new HttpError(400, 'orderNumber and at least one sale item are required');
     const status = String(b.status ?? 'COMPLETED').toUpperCase();
@@ -515,7 +578,7 @@ workspaceRouter.post('/sales/batch', requireAuth, (req, res, next) => {
         allocatedPaid += linePaid;
         const id = newId();
         sqlite.prepare(`INSERT INTO sales (id, order_number, customer_name, channel, inventory_item_id, item_name, sku, quantity, unit_price, unit_sold, unit_cost_snapshot, discount_amount, amount_paid, customer_id, status, record_source, deduct_stock, extra_metadata, date, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-          .run(id, String(b.orderNumber), String(b.customerName ?? ''), String(b.channel ?? 'In-Store'), inventoryId, String(line.itemName ?? item?.name ?? ''), line.sku ?? item?.sku ?? null, Number(line.quantity), Number(line.unitPrice), String(line.unitSold ?? item?.selling_unit ?? 'pc'), Number(item?.unit_cost ?? 0), lineDiscount, linePaid, customerId, status, String(b.recordSource ?? 'POS_LIVE'), deduct ? 1 : 0, JSON.stringify({ ...(b.extraMetadata ?? {}), multiItemOrder: true, orderGroupId }), String(b.date ?? formatToday()), b.notes ?? null, now);
+          .run(id, String(b.orderNumber), String(b.customerName ?? ''), String(b.channel ?? 'In-Store'), inventoryId, String(line.itemName ?? item?.name ?? ''), line.sku ?? item?.sku ?? null, Number(line.quantity), Number(line.unitPrice), String(line.unitSold ?? item?.selling_unit ?? 'pc'), Number(item?.unit_cost ?? 0), lineDiscount, linePaid, customerId, status, String(b.recordSource ?? 'POS_LIVE'), deduct ? 1 : 0, JSON.stringify({ ...(b.extraMetadata ?? {}), notebookId: notebook.id, notebookCode: notebook.code, multiItemOrder: true, orderGroupId }), String(b.date ?? formatToday()), b.notes ?? null, now);
         if (deduct && inventoryId) {
           sqlite.prepare('UPDATE inventory_items SET quantity = quantity - ?, last_updated = ? WHERE id = ?').run(Number(line.quantity), formatToday(), inventoryId);
           recordInventoryMovement(inventoryId, 'SALE', -Number(line.quantity), `Sale ${String(b.orderNumber)}`, id, Number(item?.unit_cost ?? 0));
@@ -556,6 +619,7 @@ workspaceRouter.post('/sales', requireAuth, (req, res, next) => {
       notes,
       deductInventory,
     } = req.body ?? {};
+    const notebook = requireSalesNotebook(extraMetadata?.notebookId);
     if (!orderNumber || !itemName) {
       throw new HttpError(400, 'orderNumber and itemName are required');
     }
@@ -644,7 +708,7 @@ workspaceRouter.post('/sales', requireAuth, (req, res, next) => {
           saleStatus,
           source,
           shouldDeduct ? 1 : 0,
-          JSON.stringify(extraMetadata ?? {}),
+          JSON.stringify({ ...(extraMetadata ?? {}), notebookId: notebook.id, notebookCode: notebook.code }),
           String(date ?? formatToday()),
           notes ?? null,
           now
@@ -743,13 +807,419 @@ workspaceRouter.patch('/sales/:id', requireAuth, (req, res, next) => {
   }
 });
 
+workspaceRouter.post('/sales/archive-batch', requireAuth, (req, res, next) => {
+  try {
+    const saleIds = req.body?.saleIds;
+    const archived = req.body?.archived;
+    if (!Array.isArray(saleIds) || saleIds.length === 0 || saleIds.length > 5000 || saleIds.some((id) => typeof id !== 'string' || !id.trim())) {
+      throw new HttpError(400, 'saleIds must contain between 1 and 5000 sale IDs');
+    }
+    if (typeof archived !== 'boolean') throw new HttpError(400, 'archived must be a boolean');
+
+    const archivedAt = new Date().toISOString();
+    const rows = withSqliteTransaction(() => {
+      const selected = saleIds.map((id) => sqlite.prepare('SELECT * FROM sales WHERE id = ?').get(id) as Record<string, unknown> | undefined);
+      if (selected.some((row) => !row)) throw new HttpError(404, 'one or more sales were not found');
+      const orderRows = new Map<string, Record<string, unknown>>();
+      for (const row of selected as Array<Record<string, unknown>>) {
+        const extra = JSON.parse(String(row.extra_metadata || '{}')) as Record<string, unknown>;
+        const groupId = typeof extra.orderGroupId === 'string' ? extra.orderGroupId : null;
+        const key = groupId ? `group:${groupId}` : `order:${String(row.order_number)}`;
+        if (orderRows.has(key)) continue;
+        const grouped = groupId
+          ? sqlite.prepare("SELECT * FROM sales WHERE json_extract(extra_metadata, '$.orderGroupId') = ?").all(groupId) as Array<Record<string, unknown>>
+          : sqlite.prepare('SELECT * FROM sales WHERE order_number = ?').all(String(row.order_number)) as Array<Record<string, unknown>>;
+        orderRows.set(key, grouped[0] ?? row);
+      }
+
+      const touchedIds = new Set<string>();
+      for (const [key, representative] of orderRows) {
+        const extra = JSON.parse(String(representative.extra_metadata || '{}')) as Record<string, unknown>;
+        const groupId = typeof extra.orderGroupId === 'string' ? extra.orderGroupId : null;
+        const grouped = groupId
+          ? sqlite.prepare("SELECT * FROM sales WHERE json_extract(extra_metadata, '$.orderGroupId') = ?").all(groupId) as Array<Record<string, unknown>>
+          : sqlite.prepare('SELECT * FROM sales WHERE order_number = ?').all(String(representative.order_number)) as Array<Record<string, unknown>>;
+        for (const line of grouped) {
+          const metadata = JSON.parse(String(line.extra_metadata || '{}')) as Record<string, unknown>;
+          if (archived) metadata.archivedAt = typeof metadata.archivedAt === 'string' ? metadata.archivedAt : archivedAt;
+          else delete metadata.archivedAt;
+          sqlite.prepare('UPDATE sales SET extra_metadata = ? WHERE id = ?').run(JSON.stringify(metadata), String(line.id));
+          touchedIds.add(String(line.id));
+        }
+        void key;
+      }
+      const placeholders = [...touchedIds].map(() => '?').join(',');
+      return sqlite.prepare(`SELECT * FROM sales WHERE id IN (${placeholders}) ORDER BY created_at DESC`).all(...touchedIds) as Array<Record<string, unknown>>;
+    });
+    res.json({ sales: rows.map(formatSaleRow) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+function expandSelectedSaleOrderGroups(saleIds: string[]): Array<Array<Record<string, unknown>>> {
+  const selected = saleIds.map((id) => sqlite.prepare('SELECT * FROM sales WHERE id = ?').get(id) as Record<string, unknown> | undefined);
+  if (selected.some((row) => !row)) throw new HttpError(404, 'one or more sales were not found');
+
+  const groups = new Map<string, Array<Record<string, unknown>>>();
+  for (const row of selected as Array<Record<string, unknown>>) {
+    const extra = JSON.parse(String(row.extra_metadata || '{}')) as Record<string, unknown>;
+    const groupId = typeof extra.orderGroupId === 'string' && extra.orderGroupId.trim() ? extra.orderGroupId.trim() : null;
+    const key = groupId ? `group:${groupId}` : `order:${String(row.order_number)}`;
+    if (groups.has(key)) continue;
+    const grouped = groupId
+      ? sqlite.prepare("SELECT * FROM sales WHERE json_extract(extra_metadata, '$.orderGroupId') = ?").all(groupId) as Array<Record<string, unknown>>
+      : sqlite.prepare('SELECT * FROM sales WHERE order_number = ?').all(String(row.order_number)) as Array<Record<string, unknown>>;
+    groups.set(key, grouped.length > 0 ? grouped : [row]);
+  }
+  return [...groups.values()];
+}
+
+function nextUniqueNotebookOrderNumber(baseOrderNumber: string, notebookCode: string): string {
+  const cleanCode = notebookCode.trim().toUpperCase();
+  const baseCandidate = `${baseOrderNumber}-${cleanCode}`;
+  if (!sqlite.prepare('SELECT id FROM sales WHERE order_number = ? LIMIT 1').get(baseCandidate)) {
+    return baseCandidate;
+  }
+  let suffix = 2;
+  while (sqlite.prepare('SELECT id FROM sales WHERE order_number = ? LIMIT 1').get(`${baseCandidate}-${suffix}`)) {
+    suffix += 1;
+  }
+  return `${baseCandidate}-${suffix}`;
+}
+
+workspaceRouter.post('/sales/import-to-notebooks', requireAuth, (req, res, next) => {
+  try {
+    const saleIds = req.body?.saleIds;
+    const rawNotebookIds = req.body?.notebookIds;
+    if (!Array.isArray(saleIds) || saleIds.length === 0 || saleIds.length > 5000 || saleIds.some((id) => typeof id !== 'string' || !id.trim())) {
+      throw new HttpError(400, 'saleIds must contain between 1 and 5000 sale IDs');
+    }
+    if (!Array.isArray(rawNotebookIds) || rawNotebookIds.length === 0 || rawNotebookIds.length > 100 || rawNotebookIds.some((id) => typeof id !== 'string' || !id.trim())) {
+      throw new HttpError(400, 'notebookIds must contain between 1 and 100 notebook IDs');
+    }
+    const notebookIds = [...new Set(rawNotebookIds.map((id: string) => id.trim()))];
+
+    const result = withSqliteTransaction(() => {
+      const targetNotebooks = notebookIds.map((id) => {
+        const nb = sqlite.prepare('SELECT id, code, status FROM notebook_archives WHERE id = ?').get(id) as { id: string; code: string; status: string } | undefined;
+        if (!nb) throw new HttpError(404, 'one or more target notebooks were not found');
+        if (nb.status === 'Reconciled') {
+          throw new HttpError(409, `Notebook ${nb.code} is locked (Reconciled) and cannot receive imported sales`);
+        }
+        return nb;
+      });
+
+      const orderGroups = expandSelectedSaleOrderGroups(saleIds);
+      const createdIds: string[] = [];
+      const skipped: Array<{ orderNumber: string; notebookCode: string; reason: string }> = [];
+      const now = new Date().toISOString();
+
+      for (const notebook of targetNotebooks) {
+        for (const groupLines of orderGroups) {
+          const rep = groupLines[0];
+          const repExtra = JSON.parse(String(rep.extra_metadata || '{}')) as Record<string, unknown>;
+          const repNbId = typeof repExtra.notebookId === 'string' ? repExtra.notebookId.trim() : '';
+          const repNbCode = typeof repExtra.notebookCode === 'string' ? repExtra.notebookCode.trim().toUpperCase() : '';
+          if (repNbId === notebook.id || (repNbCode && repNbCode === notebook.code.toUpperCase())) {
+            skipped.push({
+              orderNumber: String(rep.order_number),
+              notebookCode: notebook.code,
+              reason: 'Already in this notebook',
+            });
+            continue;
+          }
+
+          const uniqueOrderNumber = nextUniqueNotebookOrderNumber(String(rep.order_number), notebook.code);
+          const newOrderGroupId = groupLines.length > 1 ? newId() : undefined;
+
+          for (const line of groupLines) {
+            const lineExtra = JSON.parse(String(line.extra_metadata || '{}')) as Record<string, unknown>;
+            const nextExtra: Record<string, unknown> = {
+              ...lineExtra,
+              notebookId: notebook.id,
+              notebookCode: notebook.code,
+              importedFromSaleId: String(line.id),
+              importedFromOrderNumber: String(line.order_number),
+              importedFromNotebookCode: typeof lineExtra.notebookCode === 'string' ? lineExtra.notebookCode : null,
+              importedAt: now,
+            };
+            delete nextExtra.archivedAt;
+            if (newOrderGroupId) {
+              nextExtra.orderGroupId = newOrderGroupId;
+              nextExtra.multiItemOrder = true;
+            } else {
+              delete nextExtra.orderGroupId;
+              delete nextExtra.multiItemOrder;
+            }
+
+            const newSaleId = newId();
+            sqlite.prepare(
+              `INSERT INTO sales (id, order_number, customer_name, channel, inventory_item_id, item_name, sku, quantity, unit_price, unit_sold, unit_cost_snapshot, discount_amount, amount_paid, customer_id, status, record_source, deduct_stock, extra_metadata, date, notes, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'NOTEBOOK_ARCHIVE', 0, ?, ?, ?, ?)`
+            ).run(
+              newSaleId,
+              uniqueOrderNumber,
+              String(line.customer_name ?? ''),
+              String(line.channel ?? 'In-Store'),
+              line.inventory_item_id ?? null,
+              String(line.item_name ?? ''),
+              line.sku ?? null,
+              Number(line.quantity ?? 1),
+              Number(line.unit_price ?? 0),
+              String(line.unit_sold ?? 'pc'),
+              Number(line.unit_cost_snapshot ?? 0),
+              Number(line.discount_amount ?? 0),
+              Number(line.amount_paid ?? 0),
+              line.customer_id ?? null,
+              String(line.status ?? 'COMPLETED'),
+              JSON.stringify(nextExtra),
+              String(line.date ?? formatToday()),
+              line.notes ?? null,
+              now
+            );
+            createdIds.push(newSaleId);
+          }
+        }
+      }
+
+      if (createdIds.length === 0) {
+        return { rows: [] as Array<Record<string, unknown>>, skipped };
+      }
+      const placeholders = createdIds.map(() => '?').join(',');
+      const rows = sqlite.prepare(`SELECT * FROM sales WHERE id IN (${placeholders}) ORDER BY created_at DESC`).all(...createdIds) as Array<Record<string, unknown>>;
+      return { rows, skipped };
+    });
+
+    res.json({
+      sales: result.rows.map(formatSaleRow),
+      importedCount: result.rows.length,
+      skipped: result.skipped,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+workspaceRouter.post('/sales/transfer-notebook', requireAuth, (req, res, next) => {
+  try {
+    const saleIds = req.body?.saleIds;
+    const targetNotebookId = String(req.body?.targetNotebookId ?? '').trim();
+    if (!Array.isArray(saleIds) || saleIds.length === 0 || saleIds.length > 5000 || saleIds.some((id) => typeof id !== 'string' || !id.trim())) {
+      throw new HttpError(400, 'saleIds must contain between 1 and 5000 sale IDs');
+    }
+    if (!targetNotebookId) {
+      throw new HttpError(400, 'targetNotebookId is required');
+    }
+
+    const result = withSqliteTransaction(() => {
+      const targetNotebook = sqlite.prepare('SELECT id, code, status FROM notebook_archives WHERE id = ?').get(targetNotebookId) as { id: string; code: string; status: string } | undefined;
+      if (!targetNotebook) throw new HttpError(404, 'target notebook was not found');
+      if (targetNotebook.status === 'Reconciled') {
+        throw new HttpError(409, `Target notebook ${targetNotebook.code} is locked (Reconciled) and cannot receive transferred sales`);
+      }
+
+      const orderGroups = expandSelectedSaleOrderGroups(saleIds);
+      const touchedIds: string[] = [];
+      const skipped: Array<{ orderNumber: string; reason: string }> = [];
+      const now = new Date().toISOString();
+
+      for (const groupLines of orderGroups) {
+        const rep = groupLines[0];
+        const repExtra = JSON.parse(String(rep.extra_metadata || '{}')) as Record<string, unknown>;
+        const currentNbId = typeof repExtra.notebookId === 'string' ? repExtra.notebookId.trim() : '';
+        const currentNbCode = typeof repExtra.notebookCode === 'string' ? repExtra.notebookCode.trim().toUpperCase() : '';
+
+        if (currentNbId === targetNotebook.id || (currentNbCode && currentNbCode === targetNotebook.code.toUpperCase())) {
+          skipped.push({ orderNumber: String(rep.order_number), reason: 'Already in target notebook' });
+          continue;
+        }
+
+        if (currentNbId) {
+          const sourceNb = sqlite.prepare('SELECT id, code, status FROM notebook_archives WHERE id = ?').get(currentNbId) as { id: string; code: string; status: string } | undefined;
+          if (sourceNb && sourceNb.status === 'Reconciled') {
+            throw new HttpError(409, `Source notebook ${sourceNb.code} is locked (Reconciled). Unlock it before transferring sales.`);
+          }
+        }
+
+        for (const line of groupLines) {
+          const lineExtra = JSON.parse(String(line.extra_metadata || '{}')) as Record<string, unknown>;
+          const nextExtra: Record<string, unknown> = {
+            ...lineExtra,
+            transferredFromNotebookId: typeof lineExtra.notebookId === 'string' ? lineExtra.notebookId : null,
+            transferredFromNotebookCode: typeof lineExtra.notebookCode === 'string' ? lineExtra.notebookCode : null,
+            transferredAt: now,
+            notebookId: targetNotebook.id,
+            notebookCode: targetNotebook.code,
+          };
+          sqlite.prepare('UPDATE sales SET extra_metadata = ? WHERE id = ?').run(JSON.stringify(nextExtra), String(line.id));
+          touchedIds.push(String(line.id));
+        }
+      }
+
+      if (touchedIds.length === 0) {
+        return { rows: [] as Array<Record<string, unknown>>, skipped };
+      }
+      const placeholders = touchedIds.map(() => '?').join(',');
+      const rows = sqlite.prepare(`SELECT * FROM sales WHERE id IN (${placeholders}) ORDER BY created_at DESC`).all(...touchedIds) as Array<Record<string, unknown>>;
+      return { rows, skipped };
+    });
+
+    res.json({
+      sales: result.rows.map(formatSaleRow),
+      transferredCount: result.rows.length,
+      skipped: result.skipped,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+workspaceRouter.post('/sales/batch-void', requireAuth, (req, res, next) => {
+  try {
+    const saleIds = req.body?.saleIds;
+    if (!Array.isArray(saleIds) || saleIds.length === 0 || saleIds.length > 5000 || saleIds.some((id) => typeof id !== 'string' || !id.trim())) {
+      throw new HttpError(400, 'saleIds must contain between 1 and 5000 sale IDs');
+    }
+    const result = withSqliteTransaction(() => {
+      const selected = saleIds.map((id) => sqlite.prepare('SELECT * FROM sales WHERE id = ?').get(id) as Record<string, unknown> | undefined);
+      if (selected.some((sale) => !sale)) throw new HttpError(404, 'one or more sales were not found');
+
+      const orders = new Map<string, Array<Record<string, unknown>>>();
+      for (const sale of selected as Array<Record<string, unknown>>) {
+        const extra = JSON.parse(String(sale.extra_metadata || '{}')) as Record<string, unknown>;
+        const isNotebookSale = String(sale.record_source) === 'NOTEBOOK_ARCHIVE';
+        const groupId = !isNotebookSale && typeof extra.orderGroupId === 'string' ? extra.orderGroupId : null;
+        const key = isNotebookSale ? `notebook:${String(sale.id)}` : groupId ? `group:${groupId}` : `order:${String(sale.order_number)}`;
+        if (orders.has(key)) continue;
+        const orderLines = isNotebookSale
+          ? [sale]
+          : groupId
+            ? sqlite.prepare("SELECT * FROM sales WHERE json_extract(extra_metadata, '$.orderGroupId') = ? AND status <> 'VOIDED' AND record_source <> 'NOTEBOOK_ARCHIVE'").all(groupId) as Array<Record<string, unknown>>
+            : sqlite.prepare("SELECT * FROM sales WHERE order_number = ? AND status <> 'VOIDED' AND record_source <> 'NOTEBOOK_ARCHIVE'").all(String(sale.order_number)) as Array<Record<string, unknown>>;
+        orders.set(key, orderLines);
+      }
+
+      const inventoryIds = new Set<string>();
+      const voidedSaleIds: string[] = [];
+      const blockedOrders: Array<{ orderNumber: string; reason: string }> = [];
+      for (const orderLines of orders.values()) {
+        const activeLines = orderLines.filter((line) => String(line.status) !== 'VOIDED');
+        if (activeLines.some((line) => line.customer_id && ['UTANG', 'PARTIAL'].includes(String(line.status)))) {
+          blockedOrders.push({ orderNumber: String(activeLines[0]?.order_number ?? ''), reason: 'credit sale cannot be voided until its ledger balance is settled' });
+          continue;
+        }
+        for (const line of activeLines) {
+          if (line.deduct_stock && line.inventory_item_id) {
+            sqlite.prepare('UPDATE inventory_items SET quantity = quantity + ?, last_updated = ? WHERE id = ?')
+              .run(Number(line.quantity), formatToday(), String(line.inventory_item_id));
+            inventoryIds.add(String(line.inventory_item_id));
+            recordInventoryMovement(String(line.inventory_item_id), 'SALE_VOID', Number(line.quantity), `Voided sale ${String(line.order_number)}`, String(line.id), Number(line.unit_cost_snapshot ?? 0));
+          }
+          sqlite.prepare("UPDATE sales SET status = 'VOIDED', deduct_stock = 0 WHERE id = ?").run(String(line.id));
+          voidedSaleIds.push(String(line.id));
+        }
+      }
+      return {
+        voidedSaleIds,
+        blockedOrders,
+        updatedInventory: [...inventoryIds].map((inventoryId) => formatInventoryRow(sqlite.prepare('SELECT * FROM inventory_items WHERE id = ?').get(inventoryId)!)),
+      };
+    });
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+workspaceRouter.post('/sales/permanent-delete', requireAuth, (req, res, next) => {
+  try {
+    const saleIds = req.body?.saleIds;
+    if (!Array.isArray(saleIds) || saleIds.length === 0 || saleIds.length > 5000 || saleIds.some((id) => typeof id !== 'string' || !id.trim())) {
+      throw new HttpError(400, 'saleIds must contain between 1 and 5000 sale IDs');
+    }
+    const result = withSqliteTransaction(() => {
+      const selected = saleIds.map((id) => sqlite.prepare('SELECT * FROM sales WHERE id = ?').get(id) as Record<string, unknown> | undefined);
+      if (selected.some((sale) => !sale)) throw new HttpError(404, 'one or more sales were not found');
+      const deleteById = new Map<string, Record<string, unknown>>();
+      for (const sale of selected as Array<Record<string, unknown>>) {
+        const extra = JSON.parse(String(sale.extra_metadata || '{}')) as Record<string, unknown>;
+        const groupId = String(sale.record_source) !== 'NOTEBOOK_ARCHIVE' && typeof extra.orderGroupId === 'string' ? extra.orderGroupId : '';
+        const grouped = groupId
+          ? sqlite.prepare("SELECT * FROM sales WHERE json_extract(extra_metadata, '$.orderGroupId') = ?").all(groupId) as Array<Record<string, unknown>>
+          : [sale];
+        grouped.forEach((line) => deleteById.set(String(line.id), line));
+      }
+      const rows = [...deleteById.values()];
+      const creditRows = rows.filter((row) => row.customer_id && ['UTANG', 'PARTIAL'].includes(String(row.status).toUpperCase()));
+      if (creditRows.length) throw new HttpError(409, 'credit sale rows cannot be permanently deleted; settle and retain them in the customer ledger');
+
+      const inventoryIds = new Set<string>();
+      for (const row of rows) {
+        const saleId = String(row.id);
+        if (String(row.status).toUpperCase() !== 'VOIDED' && row.deduct_stock && row.inventory_item_id) {
+          const itemId = String(row.inventory_item_id);
+          sqlite.prepare('UPDATE inventory_items SET quantity = quantity + ?, last_updated = ? WHERE id = ?')
+            .run(Number(row.quantity), formatToday(), itemId);
+          inventoryIds.add(itemId);
+        }
+        sqlite.prepare('DELETE FROM inventory_movements WHERE reference = ?').run(saleId);
+        sqlite.prepare('DELETE FROM sales WHERE id = ?').run(saleId);
+      }
+      return {
+        deletedSaleIds: rows.map((row) => String(row.id)),
+        updatedInventory: [...inventoryIds].map((id) => formatInventoryRow(sqlite.prepare('SELECT * FROM inventory_items WHERE id = ?').get(id)!)),
+      };
+    });
+    res.json(result);
+  } catch (err) { next(err); }
+});
+
+workspaceRouter.delete('/sales/:id/notebook/:notebookCode', requireAuth, (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const requestedNotebookCode = String(req.params.notebookCode ?? '').trim().toUpperCase();
+    if (!requestedNotebookCode) throw new HttpError(400, 'notebookCode is required');
+    const result = withSqliteTransaction(() => {
+      const sale = sqlite.prepare('SELECT * FROM sales WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+      if (!sale) throw new HttpError(404, 'sale not found');
+      const extra = JSON.parse(String(sale.extra_metadata || '{}')) as Record<string, unknown>;
+      const linkedNotebookCode = String(extra.notebookCode ?? extra.notebookId ?? '').trim().toUpperCase();
+      if (String(sale.record_source) !== 'NOTEBOOK_ARCHIVE' || linkedNotebookCode !== requestedNotebookCode) {
+        throw new HttpError(409, 'sale does not belong to this notebook');
+      }
+      if (sale.status !== 'VOIDED' && sale.customer_id && ['UTANG', 'PARTIAL'].includes(String(sale.status))) {
+        throw new HttpError(409, 'credit sale cannot be voided until its ledger balance is settled');
+      }
+      const inventoryIds = new Set<string>();
+      if (sale.status !== 'VOIDED') {
+        if (sale.deduct_stock && sale.inventory_item_id) {
+          sqlite.prepare('UPDATE inventory_items SET quantity = quantity + ?, last_updated = ? WHERE id = ?')
+            .run(Number(sale.quantity), formatToday(), String(sale.inventory_item_id));
+          inventoryIds.add(String(sale.inventory_item_id));
+          recordInventoryMovement(String(sale.inventory_item_id), 'SALE_VOID', Number(sale.quantity), `Voided notebook sale ${String(sale.order_number)} (${requestedNotebookCode})`, String(sale.id), Number(sale.unit_cost_snapshot ?? 0));
+        }
+        sqlite.prepare("UPDATE sales SET status = 'VOIDED', deduct_stock = 0 WHERE id = ?").run(id);
+      }
+      return {
+        updatedInventory: [...inventoryIds].map((inventoryId) => formatInventoryRow(sqlite.prepare('SELECT * FROM inventory_items WHERE id = ?').get(inventoryId)!)),
+        voidedSaleIds: [id],
+      };
+    });
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
 workspaceRouter.delete('/sales/:id', requireAuth, (req, res, next) => {
   try {
     const { id } = req.params;
     const sale = sqlite.prepare('SELECT * FROM sales WHERE id = ?').get(id);
     if (!sale) throw new HttpError(404, 'sale not found');
     const extra = JSON.parse(String(sale.extra_metadata || '{}')) as Record<string, unknown>;
-    const groupId = typeof extra.orderGroupId === 'string' ? extra.orderGroupId : null;
+    const isNotebookSale = String(sale.record_source) === 'NOTEBOOK_ARCHIVE';
+    const groupId = !isNotebookSale && typeof extra.orderGroupId === 'string' ? extra.orderGroupId : null;
     const groupedSales = groupId
       ? sqlite.prepare("SELECT * FROM sales WHERE json_extract(extra_metadata, '$.orderGroupId') = ? AND status <> 'VOIDED'").all(groupId) as Array<Record<string, unknown>>
       : [sale as Record<string, unknown>];
@@ -778,6 +1248,7 @@ workspaceRouter.delete('/sales/:id', requireAuth, (req, res, next) => {
 workspaceRouter.post('/sales/notebook-import', requireAuth, (req, res, next) => {
   try {
     const importId = String(req.body?.importId ?? '').trim().replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 48);
+    const notebook = requireSalesNotebook(req.body?.notebookId);
     const rows = req.body?.rows;
     if (!importId) throw new HttpError(400, 'importId is required');
     if (!Array.isArray(rows) || rows.length > 5000) throw new HttpError(400, 'rows must be an array with at most 5000 entries');
@@ -833,7 +1304,7 @@ workspaceRouter.post('/sales/notebook-import', requireAuth, (req, res, next) => 
         ).run(
           saleId, orderNumber, product.id, String(product.name), String(product.sku), quantity,
           unitPrice, String(product.base_unit ?? 'pc'), 0, discount,
-          recordedSales, JSON.stringify({ importId, rowNumber, originalSales: recordedSales, historicalCostUnknown: true }),
+          recordedSales, JSON.stringify({ notebookId: notebook.id, notebookCode: notebook.code, importId, rowNumber, originalSales: recordedSales, historicalCostUnknown: true }),
           date, `Imported from notebook ${importId}`, now
         );
         created.push(saleId);
@@ -955,6 +1426,8 @@ workspaceRouter.put('/settings', requireAuth, (req, res, next) => {
       salesFieldVisibility: b.salesFieldVisibility ?? {},
       inventoryFieldVisibility: b.inventoryFieldVisibility ?? {},
       keyboardShortcuts: b.keyboardShortcuts ?? {},
+      reportsSettings: b.reportsSettings ?? {},
+      notificationSettings: b.notificationSettings ?? {},
     };
 
     if (existing) {
@@ -966,7 +1439,8 @@ workspaceRouter.put('/settings', requireAuth, (req, res, next) => {
                low_stock_alerts = ?, include_bills_in_safe_to_spend = ?, inventory_column_labels = ?,
                business_type = ?, require_customer_name = ?, require_sale_status = ?,
                enable_unit_conversions = ?, column_mapping_json = ?, sales_field_visibility = ?,
-               inventory_field_visibility = ?, keyboard_shortcuts = ?
+               inventory_field_visibility = ?, keyboard_shortcuts = ?, reports_settings = ?,
+               notification_settings = ?
            WHERE id = ?`
         )
         .run(
@@ -988,6 +1462,8 @@ workspaceRouter.put('/settings', requireAuth, (req, res, next) => {
           JSON.stringify(values.salesFieldVisibility),
           JSON.stringify(values.inventoryFieldVisibility),
           JSON.stringify(values.keyboardShortcuts),
+          JSON.stringify(values.reportsSettings),
+          JSON.stringify(values.notificationSettings),
           id
         );
     } else {
@@ -999,8 +1475,8 @@ workspaceRouter.put('/settings', requireAuth, (req, res, next) => {
             low_stock_alerts, include_bills_in_safe_to_spend, inventory_column_labels,
             business_type, require_customer_name, require_sale_status,
             enable_unit_conversions, column_mapping_json, sales_field_visibility,
-            inventory_field_visibility, keyboard_shortcuts
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            inventory_field_visibility, keyboard_shortcuts, reports_settings, notification_settings
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           id,
@@ -1021,11 +1497,172 @@ workspaceRouter.put('/settings', requireAuth, (req, res, next) => {
           JSON.stringify(values.columnMapping),
           JSON.stringify(values.salesFieldVisibility),
           JSON.stringify(values.inventoryFieldVisibility),
-          JSON.stringify(values.keyboardShortcuts)
+          JSON.stringify(values.keyboardShortcuts),
+          JSON.stringify(values.reportsSettings),
+          JSON.stringify(values.notificationSettings)
         );
     }
 
     res.json(values);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Notebook QR Archives CRUD
+const VALID_NOTEBOOK_STATUSES = new Set(['Prep', 'Encoding', 'Validated', 'Reconciled']);
+
+workspaceRouter.post('/notebooks', requireAuth, (req, res, next) => {
+  try {
+    const {
+      code,
+      title,
+      periodLabel,
+      startDate,
+      endDate,
+      totalPages,
+      encodedPages,
+      storageLocation,
+      status,
+      verifiedDate,
+      verifiedBy,
+      notes,
+    } = req.body ?? {};
+
+    const cleanCode = String(code ?? '').trim().toUpperCase();
+    if (!cleanCode) {
+      throw new HttpError(400, 'Notebook code is required');
+    }
+    const existing = sqlite
+      .prepare('SELECT id FROM notebook_archives WHERE UPPER(code) = ?')
+      .get(cleanCode);
+    if (existing) {
+      throw new HttpError(409, `Notebook code ${cleanCode} already exists`);
+    }
+
+    const start = String(startDate ?? '').trim() || new Date().toISOString().slice(0, 10);
+    const end = String(endDate ?? '').trim() || start;
+    const total = Math.max(1, Math.trunc(Number(totalPages) || 160));
+    const encoded = Math.min(total, Math.max(0, Math.trunc(Number(encodedPages) || 0)));
+    const nextStatus = VALID_NOTEBOOK_STATUSES.has(String(status)) ? String(status) : 'Prep';
+    const id = newId();
+    const createdAt = new Date().toISOString().slice(0, 10);
+
+    sqlite
+      .prepare(
+        `INSERT INTO notebook_archives (
+          id, code, title, period_label, start_date, end_date, total_pages, encoded_pages,
+          storage_location, status, verified_date, verified_by, notes, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        cleanCode,
+        String(title ?? '').trim() || `${cleanCode} Ledger`,
+        String(periodLabel ?? '').trim() || `${start} – ${end}`,
+        start,
+        end,
+        total,
+        encoded,
+        String(storageLocation ?? '').trim() || 'Active Counter Desk',
+        nextStatus,
+        verifiedDate ? String(verifiedDate) : null,
+        verifiedBy ? String(verifiedBy) : null,
+        notes ? String(notes).trim() : null,
+        createdAt
+      );
+
+    const row = sqlite.prepare('SELECT * FROM notebook_archives WHERE id = ?').get(id)!;
+    res.status(201).json(formatNotebookArchiveRow(row));
+  } catch (err) {
+    next(err);
+  }
+});
+
+workspaceRouter.put('/notebooks/:id', requireAuth, (req, res, next) => {
+  try {
+    const existing = sqlite
+      .prepare('SELECT * FROM notebook_archives WHERE id = ?')
+      .get(req.params.id);
+    if (!existing) {
+      throw new HttpError(404, 'Notebook archive not found');
+    }
+
+    const {
+      code,
+      title,
+      periodLabel,
+      startDate,
+      endDate,
+      totalPages,
+      encodedPages,
+      storageLocation,
+      status,
+      verifiedDate,
+      verifiedBy,
+      notes,
+    } = req.body ?? {};
+
+    const cleanCode = String(code ?? existing.code).trim().toUpperCase();
+    if (!cleanCode) {
+      throw new HttpError(400, 'Notebook code is required');
+    }
+    const duplicate = sqlite
+      .prepare('SELECT id FROM notebook_archives WHERE UPPER(code) = ? AND id != ?')
+      .get(cleanCode, req.params.id);
+    if (duplicate) {
+      throw new HttpError(409, `Notebook code ${cleanCode} already exists`);
+    }
+
+    const start = String(startDate ?? existing.start_date).trim();
+    const end = String(endDate ?? existing.end_date).trim();
+    const total = Math.max(1, Math.trunc(Number(totalPages ?? existing.total_pages) || 160));
+    const encoded = Math.min(
+      total,
+      Math.max(0, Math.trunc(Number(encodedPages ?? existing.encoded_pages) || 0))
+    );
+    const nextStatus = VALID_NOTEBOOK_STATUSES.has(String(status))
+      ? String(status)
+      : String(existing.status);
+
+    sqlite
+      .prepare(
+        `UPDATE notebook_archives SET
+          code = ?, title = ?, period_label = ?, start_date = ?, end_date = ?,
+          total_pages = ?, encoded_pages = ?, storage_location = ?, status = ?,
+          verified_date = ?, verified_by = ?, notes = ?
+        WHERE id = ?`
+      )
+      .run(
+        cleanCode,
+        String(title ?? existing.title).trim() || `${cleanCode} Ledger`,
+        String(periodLabel ?? existing.period_label).trim(),
+        start,
+        end,
+        total,
+        encoded,
+        String(storageLocation ?? existing.storage_location).trim() || 'Active Counter Desk',
+        nextStatus,
+        verifiedDate === undefined ? existing.verified_date : verifiedDate ? String(verifiedDate) : null,
+        verifiedBy === undefined ? existing.verified_by : verifiedBy ? String(verifiedBy) : null,
+        notes === undefined ? existing.notes : notes ? String(notes).trim() : null,
+        req.params.id
+      );
+
+    const updated = sqlite.prepare('SELECT * FROM notebook_archives WHERE id = ?').get(req.params.id)!;
+    res.json(formatNotebookArchiveRow(updated));
+  } catch (err) {
+    next(err);
+  }
+});
+
+workspaceRouter.delete('/notebooks/:id', requireAuth, (req, res, next) => {
+  try {
+    const info = sqlite.prepare('DELETE FROM notebook_archives WHERE id = ?').run(req.params.id);
+    if (info.changes === 0) {
+      throw new HttpError(404, 'Notebook archive not found');
+    }
+    res.status(204).send();
   } catch (err) {
     next(err);
   }

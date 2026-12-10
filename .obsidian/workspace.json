@@ -69,16 +69,50 @@
             "state": {
               "type": "markdown",
               "state": {
-                "file": "TallyLedger - Retail Architecture, Schema & Migration Specification.md",
+                "file": "Docs/Plan/local-account-database-isolation-plan.md",
                 "mode": "source",
                 "source": false
               },
               "icon": "lucide-file",
-              "title": "TallyLedger - Retail Architecture, Schema & Migration Specification"
+              "title": "local-account-database-isolation-plan"
+            }
+          },
+          {
+            "id": "92bf2978662550dc",
+            "type": "leaf",
+            "state": {
+              "type": "markdown",
+              "state": {
+                "file": "Docs/Decisions and Implementations/DB architecture/05_implementation_task_list.md",
+                "mode": "source",
+                "source": false
+              },
+              "icon": "lucide-file",
+              "title": "05_implementation_task_list"
             }
           }
         ],
-        "currentTab": 4
+        "currentTab": 5
+      },
+      {
+        "id": "3b455c12625b984f",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "17fb3d71ec214d18",
+            "type": "leaf",
+            "state": {
+              "type": "markdown",
+              "state": {
+                "file": "Docs/Plan/local-account-database-isolation-plan.md",
+                "mode": "source",
+                "source": false
+              },
+              "icon": "lucide-file",
+              "title": "local-account-database-isolation-plan"
+            }
+          }
+        ]
       }
     ],
     "direction": "vertical"
@@ -256,26 +290,36 @@
       "copilot:Open Copilot Chat": false
     }
   },
-  "active": "4abd618c17983e37",
+  "active": "92bf2978662550dc",
   "lastOpenFiles": [
-    "server/index.bundle-check.tmp.js",
-    "dist/assets/index-B6jT4PQm.js",
-    "dist/assets/index-CTfcAY7N.css",
-    "dist/assets/index-mFaZgNdg.js",
-    "server/db/migrations/0008_workspace_backup_snapshots.sql",
-    "server/db/backupTables.ts",
-    "server/cloudBackupApp.ts",
-    "server/routes/cloudBackup.ts",
-    "server/db/backupSnapshot.ts",
-    "vercel.json",
-    "server/index.ts",
-    "Docs/Decisions and Implementations/DB architecture/05_implementation_task_list.md",
+    "dist/assets/index.es-QhcH0QKf.js",
+    "dist/assets/html2canvas-CORawjFR.js",
+    "dist/assets/index-BBLQBcQP.js",
+    "dist/assets/index.es-CKl1_0u3.js",
+    "dist/assets/html2canvas-BOe6ejOk.js",
+    "dist/assets/index-C3mpiaOB.js",
+    "dist/assets/index-D80I8A90.css",
+    "dist/assets/index.es-Np4GniQU.js",
+    "dist/assets/html2canvas-CKKup1uE.js",
+    "dist/assets/index-B5VhcD8v.js",
+    "data/backups/legacy-pre-isolation-20261204T085859096Z.sqlite",
+    "Docs/Plan/prototype-testing-without-mobile-deploy-plan.md",
+    "Docs/Plan/desktop-mobile-repo-separation-plan.md",
+    "Docs/Plan/docker-containerization-plan.md",
     "Docs/Decisions and Implementations/DB architecture/04_planning_review.md",
     "Docs/Decisions and Implementations/DB architecture/02_drizzle_schema_extensions.md",
     "Docs/Decisions and Implementations/DB architecture/01_retail_architecture_and_decisions.md",
+    "Docs/Decisions and Implementations/standalone-desktop-decision.md",
+    "Docs/Decisions and Implementations/supabase-database-implementation.md",
+    "Docs/Decisions and Implementations/structural-implementations.md",
+    "Untitled 1.md",
+    "Docs/Plan/local-account-database-isolation-plan.md",
+    "Docs/Plan/Google Drive Backup and Recovery Plan.md",
+    "Docs/Plan/Local Account Database Isolation Suggestion-Plan.md",
+    "TallyLedger - Retail Architecture, Schema & Migration Specification.md",
+    "Docs/Decisions and Implementations/DB architecture/05_implementation_task_list.md",
     "Docs/Decisions and Implementations/DB architecture/03_notebook_ingestion_backup_cutover.md",
     "Planning review.md",
-    "TallyLedger - Retail Architecture, Schema & Migration Specification.md",
     "Untitled 5.md",
     "Docs/Research/Database-restructing/03_migration_and_backups.md",
     "Docs/Research/Database-restructing/02_drop_in_database_template.md",
@@ -284,22 +328,12 @@
     "Untitled 3.md",
     "Docs/Research/Three architectural DB Approaches/architectural_approaches_workflow.md",
     "Docs/Research/Three architectural DB Approaches/problem_statement_multi_store_schema_challenge.md",
-    "Docs/Research/Three architectural DB Approaches/technical_implementation_blueprint.md",
-    "Untitled 1.md",
     "dist/app-icon.png",
     "dist/src/assets/brand-mark.png",
     "dist/assets/brand-mark-BE4daNCm.png",
     "src/assets/brand-mark.png",
     "public/app-icon.png",
     "public/brand-mark.png",
-    "node_modules/pkijs/README.md",
-    "node_modules/aws4/README.md",
-    "node_modules/lru-cache/README.md",
-    "node_modules/hosted-git-info/README.md",
-    "node_modules/lodash.escaperegexp/README.md",
-    "node_modules/isarray/README.md",
-    "node_modules/duplexer2/README.md",
-    "node_modules/duplexer2/LICENSE.md",
     "node_modules/promise-retry/node_modules/retry/equation.gif",
     "node_modules/proper-lockfile/node_modules/retry/equation.gif",
     "node_modules/app-builder-lib/templates/icons/proton-native/linux/64x64.png",

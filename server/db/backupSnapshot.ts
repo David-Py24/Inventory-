@@ -22,6 +22,7 @@ export function readPersistentWorkspacePayload(): Record<string, unknown> {
 
 const DELETE_ORDER: (keyof typeof BACKUP_TABLES)[] = [
   'sales',
+  'notebookArchives',
   'utangTransactions',
   'utangCustomers',
   'inventory',
@@ -42,6 +43,7 @@ const INSERT_ORDER: (keyof typeof BACKUP_TABLES)[] = [
   'utangCustomers',
   'utangTransactions',
   'sales',
+  'notebookArchives',
   'bills',
   'sinkingFunds',
   'goals',
@@ -58,6 +60,10 @@ export function restoreWorkspaceSnapshot(value: unknown): void {
   const payload = value as Record<string, unknown>;
   const snapshot = value as Partial<WorkspaceSnapshot>;
   for (const key of Object.keys(BACKUP_TABLES) as (keyof typeof BACKUP_TABLES)[]) {
+    if (key === 'notebookArchives' && snapshot[key] === undefined) {
+      snapshot[key] = [];
+      continue;
+    }
     if (!Array.isArray(snapshot[key])) {
       throw new Error(`Persisted workspace state is missing table ${key}.`);
     }

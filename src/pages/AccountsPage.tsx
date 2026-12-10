@@ -764,10 +764,10 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                     />
                     <div className="min-w-0">
                       <div className="text-[13px] font-semibold text-[#23281E]">
-                        Open Team Workspace
+                        Full Team Access
                       </div>
                       <p className="mt-0.5 text-[11.5px] leading-relaxed text-[#6E7166]">
-                        Allow every active team member full access across all areas of the store workspace.
+                        Allow every active team member full access across all areas of the store.
                       </p>
                     </div>
                   </div>
@@ -791,7 +791,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                   Customize Role Permissions
                 </h2>
                 <p className="mt-0.5 text-[12.5px] text-[#6E7166]">
-                  Choose which areas of the workspace each role can open and edit.
+                  Choose which areas of the store each role can open and edit.
                 </p>
               </div>
 
@@ -811,8 +811,8 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
             {!rbacEnabled && (
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-[#EFEAE0] bg-[#F8F5EE] px-4 sm:px-5 py-3 text-[12px] text-[#5C6055]">
                 <span>
-                  <strong className="text-[#23281E]">Permissions paused:</strong> Open Team
-                  Workspace is turned on, so all active roles currently have full access. Your saved rules below are preserved.
+                  <strong className="text-[#23281E]">Permissions paused:</strong> Full Team
+                  Access is turned on, so all active roles currently have full access. Your saved rules below are preserved.
                 </span>
                 {canManageTeamRbac && onToggleRbac && (
                   <button
@@ -830,7 +830,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
               <table className="w-full border-collapse text-left">
                 <thead>
                   <tr className="border-b border-[#E6E0D3] bg-[#F8F5EE] text-[11.5px] font-semibold text-[#5C6055]">
-                    <th className="py-3 pl-5 pr-4">Workspace Capability</th>
+                    <th className="py-3 pl-5 pr-4">Store Feature</th>
                     {ROLES.map((r) => {
                       const count = PERMISSION_DEFINITIONS.filter(
                         (p) => rbacPermissions[r][p.key]
