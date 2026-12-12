@@ -4,6 +4,7 @@ declare global {
   interface Window {
     tallyLedger?: {
       platform: 'desktop';
+      getAppVersion(): Promise<string>;
       openExternal: (url: string) => Promise<{ ok: boolean }>;
       drive: {
         status(workspaceId: string): Promise<{ configured: boolean; connected: boolean; email: string }>;

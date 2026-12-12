@@ -195,6 +195,8 @@ async function withDriveCredentials(workspaceId, callback) {
   return result;
 }
 
+ipcMain.handle('app:getVersion', async () => app.getVersion());
+
 ipcMain.handle('shell:openExternal', async (_event, url) => {
   if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) {
     throw new Error('Only http(s) URLs can be opened externally.');

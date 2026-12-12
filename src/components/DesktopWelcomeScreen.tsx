@@ -62,7 +62,7 @@ function openExternalLink(url: string) {
 export const DesktopWelcomeScreen: React.FC<DesktopWelcomeScreenProps> = ({
   storeName,
   workspaceSubtitle,
-  appVersion = 'v0.1.0',
+  appVersion = 'v0.2.0',
   isAuthenticated,
   currentUserName,
   onOpenApp,
@@ -70,10 +70,28 @@ export const DesktopWelcomeScreen: React.FC<DesktopWelcomeScreenProps> = ({
   const [activeTab, setActiveTab] = useState<WelcomeTab>('changelogs');
   const [guideSearch, setGuideSearch] = useState('');
   const [activeGuideId, setActiveGuideId] = useState<PageGuideId>(PAGE_GUIDE_ORDER[0]);
+  const [installedVersion, setInstalledVersion] = useState(appVersion);
 
   const [releases, setReleases] = useState<ReleaseSummary[]>([]);
   const [releasesLoading, setReleasesLoading] = useState(true);
   const [releasesError, setReleasesError] = useState(false);
+
+  useEffect(() => {
+    const api = window.tallyLedger;
+    if (!api?.getAppVersion) return;
+    let cancelled = false;
+    api
+      .getAppVersion()
+      .then((version) => {
+        const trimmed = typeof version === 'string' ? version.trim() : '';
+        if (cancelled || !trimmed) return;
+        setInstalledVersion(trimmed.startsWith('v') ? trimmed : `v${trimmed}`);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -145,7 +163,7 @@ export const DesktopWelcomeScreen: React.FC<DesktopWelcomeScreenProps> = ({
                   Desktop
                 </span>
                 <span className="rounded-full bg-[#EFEAE0] px-2 py-0.5 text-[11px] font-medium text-[#6E7166] tabular-nums">
-                  {appVersion}
+                  {installedVersion}
                 </span>
               </div>
               <p className="text-[12px] text-[#7D8075]">{workspaceSubtitle}</p>
@@ -269,7 +287,7 @@ export const DesktopWelcomeScreen: React.FC<DesktopWelcomeScreenProps> = ({
                   </div>
                   <div className="flex items-center gap-2.5">
                     <span className="font-serif text-[22px] font-semibold text-[#23281E]">
-                      {storeName} Desktop {appVersion}
+                      {storeName} Desktop {installedVersion}
                     </span>
                     <span className="inline-flex items-center gap-1 rounded-full bg-[#EFEAE0] px-2.5 py-0.5 text-[11px] font-semibold text-[#2C3327]">
                       <CheckCircle2 className="h-3 w-3 text-[#2C3327]" />

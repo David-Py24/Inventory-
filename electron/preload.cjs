@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('tallyLedger', Object.freeze({
   platform: 'desktop',
+  getAppVersion: () => ipcRenderer.invoke('app:getVersion'),
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
   drive: Object.freeze({
     status: (workspaceId) => ipcRenderer.invoke('drive:status', workspaceId),
