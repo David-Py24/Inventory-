@@ -1,0 +1,50 @@
+.auth-form-panel[data-theme='light'] {
+  background-color: #f5f1e8;
+  color: #23281e;
+}
+
+.auth-form-panel[data-theme='light'] [class~='bg-[#161813]'] {
+  background-color: #f5f1e8;
+}
+
+.auth-form-panel[data-theme='light'] [class~='bg-[#1D2019]'] {
+  background-color: #fffefa;
+}
+
+.auth-form-panel[data-theme='light'] [class~='bg-[#2C3327]'] {
+  background-color: #e8e7de;
+}
+
+.auth-form-panel[data-theme='light'] [class~='text-[#F5F2EB]'],
+.auth-form-panel[data-theme='light'] [class~='text-[#E6E2D8]'] {
+  color: #23281e;
+}
+
+.auth-form-panel[data-theme='light'] [class~='text-[#B8B6AC]'],
+.auth-form-panel[data-theme='light'] [class~='text-[#D7D4CA]'] {
+  color: #555a4f;
+}
+
+.auth-form-panel[data-theme='light'] [class~='text-[#7E8276]'],
+.auth-form-panel[data-theme='light'] [class~='text-[#8E9285]'],
+.auth-form-panel[data-theme='light'] [class~='text-[#6B7064]'] {
+  color: #686d61;
+}
+
+.auth-form-panel[data-theme='light'] [class~='placeholder-[#6B7064]']::placeholder {
+  color: #777b71;
+}
+
+.auth-form-panel[data-theme='light'] [class~='border-[#2D3227]'],
+.auth-form-panel[data-theme='light'] [class~='border-[#34392E]'],
+.auth-form-panel[data-theme='light'] [class~='border-[#3B4034]'] {
+  border-color: #d8d2c4;
+}
+
+.auth-form-panel[data-theme='light'] [class~='border-[#32372C]'] {
+  border-color: #d8d2c4;
+}
+
+.auth-form-panel[data-theme='light'] [class~='hover:bg-[#B89260]/15']:hover {
+  background-color: rgb(184 146 96 / 12%);
+}
