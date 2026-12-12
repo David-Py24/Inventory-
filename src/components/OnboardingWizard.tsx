@@ -101,8 +101,8 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
     onComplete({
       settings: {
         ...draft,
-        storeName: draft.storeName.trim() || 'TallyLedger',
-        workspaceSubtitle: draft.workspaceSubtitle.trim() || 'Financial Command Center',
+        storeName: draft.storeName.trim() || 'ADB Hub',
+        workspaceSubtitle: draft.workspaceSubtitle.trim() || 'Dashboard for your Store needs',
         ownerEmail: currentUser.email,
         defaultReorderPoint: Math.max(0, Number(draft.defaultReorderPoint) || 0),
       },
@@ -120,7 +120,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         <div className="flex items-center gap-2.5 text-[#A5A89C]">
           <BrandLogo size="sm" surface="dark" />
           <span className="font-serif text-[16px] font-medium tracking-tight text-[#D7D4CA]">
-            {draft.storeName.trim() || 'TallyLedger'}
+            {draft.storeName.trim() || 'ADB Hub'}
           </span>
         </div>
 
@@ -199,7 +199,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                     type="text"
                     value={draft.storeName}
                     onChange={(e) => setDraft({ ...draft, storeName: e.target.value })}
-                    placeholder="TallyLedger"
+                    placeholder="ADB Hub"
                     className="w-full rounded-lg border border-[#34392E] bg-[#1D2019] px-3.5 py-2.5 text-[13.5px] text-[#F5F2EB] placeholder-[#6B7064] focus:border-[#B89260] focus:outline-none"
                   />
                 </div>
@@ -218,7 +218,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                     onChange={(e) =>
                       setDraft({ ...draft, workspaceSubtitle: e.target.value })
                     }
-                    placeholder="Financial Command Center"
+                    placeholder="Dashboard for your Store needs"
                     className="w-full rounded-lg border border-[#34392E] bg-[#1D2019] px-3.5 py-2.5 text-[13.5px] text-[#F5F2EB] placeholder-[#6B7064] focus:border-[#B89260] focus:outline-none"
                   />
                 </div>
@@ -475,7 +475,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 <div>
                   <div className="text-[#7E8276]">Store &amp; Currency</div>
                   <div className="mt-0.5 font-medium text-[#F5F2EB] truncate">
-                    {draft.storeName || 'TallyLedger'} ({draft.currency})
+                    {draft.storeName || 'ADB Hub'} ({draft.currency})
                   </div>
                 </div>
                 <div>
@@ -586,7 +586,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
       <footer className="flex items-center justify-between px-6 py-5 sm:px-10 sm:py-6 text-[11.5px] text-[#6D7265]">
         <span>Account &amp; workspace setup</span>
         <span className="font-serif text-[13px] text-[#7E8276]">
-          {draft.storeName.trim() || 'TallyLedger'}.
+          {draft.storeName.trim() || 'ADB Hub'}.
         </span>
       </footer>
     </div>

@@ -172,7 +172,7 @@ function createAccountUser(workspace: DatabaseSync, account: LocalAccount, role 
         id, store_name, workspace_subtitle, owner_email, currency, default_timeframe,
         budget_cycle_day, default_reorder_point, low_stock_alerts,
         include_bills_in_safe_to_spend, inventory_column_labels
-      ) VALUES (?, 'TallyLedger', 'Financial Command Center', ?, 'PHP', 'this_month', '1', 8, 1, 0, '{}')
+      ) VALUES (?, 'ADB Hub', 'Dashboard for your Store needs', ?, 'PHP', 'this_month', '1', 8, 1, 0, '{}')
     `).run(newId(), account.email ?? '');
   }
 }
@@ -352,6 +352,35 @@ export function listLocalAccounts(): Array<Omit<LocalAccount, 'password_hash' | 
     SELECT id, workspace_id, name, username, email, status, is_admin, created_at, last_active
     FROM local_accounts ORDER BY created_at ASC
   `).all() as Array<Omit<LocalAccount, 'password_hash' | 'recovery_key_hash' | 'session_version'>>;
+}
+
+export function updateLocalAccountEmail(accountId: string, rawEmail: string | null): LocalAccount {
+  const db = getRegistry();
+  const existing = getLocalAccountById(accountId);
+  if (!existing) throw new Error('Local account is unavailable.');
+  const normalized = rawEmail ? rawEmail.trim() : '';
+  const nextEmail = normalized.length > 0 ? normalized : null;
+
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    db.prepare('UPDATE local_accounts SET email = ? WHERE id = ?').run(nextEmail, accountId);
+    db.prepare("DELETE FROM local_login_identifiers WHERE account_id = ? AND kind = 'email'").run(accountId);
+    if (nextEmail && nextEmail.toLowerCase() !== existing.username.toLowerCase()) {
+      db.prepare('INSERT INTO local_login_identifiers (identifier, account_id, kind) VALUES (?, ?, ?)').run(
+        nextEmail,
+        accountId,
+        'email'
+      );
+    }
+    db.exec('COMMIT;');
+  } catch (error) {
+    db.exec('ROLLBACK;');
+    throw error;
+  }
+
+  const updated = getLocalAccountById(accountId);
+  if (!updated) throw new Error('Local account is unavailable.');
+  return updated;
 }
 
 export function resolveLocalWorkspace(account: LocalAccount): DatabaseSync {

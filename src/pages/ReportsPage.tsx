@@ -47,7 +47,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   inventory,
   monthlyCashFlow,
   sales,
-  storeName = 'TallyLedger',
+  storeName = 'ADB Hub',
   settings,
   onSaveSettings,
   onPermanentlyDeleteSales,

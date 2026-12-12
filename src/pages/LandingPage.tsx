@@ -76,10 +76,10 @@ const LANDING_NAV_ITEMS: { id: LandingSection; label: string }[] = [
   { id: 'docs', label: 'Guides' },
 ];
 
-type DownloadView = 'downloads' | 'specifications' | 'changelog' | 'updates';
+type DesktopInstallerTab = 'download' | 'specifications' | 'changelog' | 'updates';
 
-const DOWNLOAD_VIEW_ITEMS: { id: DownloadView; label: string }[] = [
-  { id: 'downloads', label: 'Download' },
+const DESKTOP_INSTALLER_TABS: { id: DesktopInstallerTab; label: string }[] = [
+  { id: 'download', label: 'Download' },
   { id: 'specifications', label: 'Specifications' },
   { id: 'changelog', label: 'Changelog' },
   { id: 'updates', label: 'Updates' },
@@ -96,11 +96,11 @@ const DOWNLOAD_OPTIONS: DownloadOption[] = [
   },
   {
     id: 'web',
-    title: 'Web App',
-    subtitle: 'Any Modern Browser',
-    detail: 'No install',
+    title: 'Web Account',
+    subtitle: 'Sign in from any browser',
+    detail: 'Account only',
     notes:
-      'Open your workspace directly in Chrome, Edge, or Safari—no download or installation required.',
+      'Sign in or create your account on the web. The workspace itself opens only in the installed desktop app (mobile app coming soon).',
   },
   {
     id: 'android',
@@ -308,18 +308,25 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onOpenLogin,
 }) => {
   const [section, setSection] = useState<LandingSection>(initialSection);
-  const [downloadView, setDownloadView] = useState<DownloadView>('downloads');
+  const [desktopInstallerOpen, setDesktopInstallerOpen] = useState(false);
+  const [desktopInstallerTab, setDesktopInstallerTab] = useState<DesktopInstallerTab>('download');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   // Sync external initialSection prop when hash changes
   React.useEffect(() => {
     setSection(initialSection);
-    if (initialSection === 'download') setDownloadView('downloads');
+    if (initialSection === 'download') {
+      setDesktopInstallerOpen(false);
+      setDesktopInstallerTab('download');
+    }
   }, [initialSection]);
 
   const navigateSection = (next: LandingSection) => {
     setSection(next);
-    if (next === 'download') setDownloadView('downloads');
+    if (next === 'download') {
+      setDesktopInstallerOpen(false);
+      setDesktopInstallerTab('download');
+    }
     onChangeSection?.(next);
     setMobileNavOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -350,14 +357,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           .map((release) => {
             const assets = Array.isArray(release.assets)
               ? release.assets
-                  .filter((value: unknown): value is Record<string, unknown> =>
-                    isRecord(value) && typeof value.name === 'string' && typeof value.browser_download_url === 'string'
-                  )
-                  .map((asset) => ({
-                    name: asset.name as string,
-                    downloadUrl: asset.browser_download_url as string,
-                    size: typeof asset.size === 'number' ? asset.size : 0,
-                  }))
+                .filter((value: unknown): value is Record<string, unknown> =>
+                  isRecord(value) && typeof value.name === 'string' && typeof value.browser_download_url === 'string'
+                )
+                .map((asset) => ({
+                  name: asset.name as string,
+                  downloadUrl: asset.browser_download_url as string,
+                  size: typeof asset.size === 'number' ? asset.size : 0,
+                }))
               : [];
             return {
               name: typeof release.name === 'string' && release.name ? release.name : release.tag_name as string,
@@ -397,7 +404,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       }
       return;
     }
-    window.open(latestStableRelease?.url ?? DESKTOP_RELEASES_URL, '_blank', 'noopener,noreferrer');
+    setDesktopInstallerTab('download');
+    setDesktopInstallerOpen(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   // Guides page interactive state
@@ -431,24 +440,23 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       ? DOC_ARTICLES[activeDocIndex + 1]
       : null;
 
-  const primaryCtaLabel = isAuthenticated ? 'Open Workspace' : 'Log In';
+  const primaryCtaLabel = isAuthenticated ? 'My Account' : 'Log In';
   const handlePrimaryCta = isAuthenticated ? onEnterWorkspace : onOpenLogin;
-  const renderDownloadTabs = () => (
-    <nav aria-label="Download page sections" className="-mx-1 flex gap-2 overflow-x-auto border-b border-[#E6E0D3] px-1 pb-2">
-      {DOWNLOAD_VIEW_ITEMS.map((item) => (
+  const renderDesktopInstallerTabs = () => (
+    <nav aria-label="Desktop app installer sections" className="-mx-1 flex gap-2 overflow-x-auto border-b border-[#E6E0D3] px-1 pb-2">
+      {DESKTOP_INSTALLER_TABS.map((item) => (
         <button
           key={item.id}
           type="button"
-          aria-current={downloadView === item.id ? 'page' : undefined}
+          aria-current={desktopInstallerTab === item.id ? 'page' : undefined}
           onClick={() => {
-            setDownloadView(item.id);
+            setDesktopInstallerTab(item.id);
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
-          className={`shrink-0 rounded-lg px-3.5 py-2 text-[13px] font-medium transition-colors ${
-            downloadView === item.id
+          className={`shrink-0 rounded-lg px-3.5 py-2 text-[13px] font-medium transition-colors ${desktopInstallerTab === item.id
               ? 'bg-[#2C3327] text-[#FCFBF8]'
               : 'text-[#5C6055] hover:bg-[#EFEAE0] hover:text-[#23281E]'
-          }`}
+            }`}
         >
           {item.label}
         </button>
@@ -482,9 +490,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => navigateSection(item.id)}
-                  className={`relative text-[13.5px] font-medium whitespace-nowrap shrink-0 transition-colors pb-1 ${
-                    isCurrent ? 'text-[#23281E]' : 'text-[#6E7166] hover:text-[#23281E]'
-                  }`}
+                  className={`relative text-[13.5px] font-medium whitespace-nowrap shrink-0 transition-colors pb-1 ${isCurrent ? 'text-[#23281E]' : 'text-[#6E7166] hover:text-[#23281E]'
+                    }`}
                 >
                   {item.label}
                   {isCurrent && (
@@ -537,11 +544,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     key={item.id}
                     type="button"
                     onClick={() => navigateSection(item.id)}
-                    className={`block w-full text-left rounded-lg px-3 py-2.5 text-[14px] font-medium ${
-                      section === item.id
+                    className={`block w-full text-left rounded-lg px-3 py-2.5 text-[14px] font-medium ${section === item.id
                         ? 'bg-[#EFEAE0] text-[#23281E]'
                         : 'text-[#5C6055] hover:bg-[#F5F1E8]'
-                    }`}
+                      }`}
                   >
                     {item.label}
                   </button>
@@ -690,9 +696,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       >
                         <div className="text-[11px] font-medium text-[#9A9E92]">{card.label}</div>
                         <div
-                          className={`mt-1.5 font-serif text-[22px] font-semibold tabular-nums ${
-                            card.accent ? 'text-[#D4AE78]' : 'text-[#F6F3EC]'
-                          }`}
+                          className={`mt-1.5 font-serif text-[22px] font-semibold tabular-nums ${card.accent ? 'text-[#D4AE78]' : 'text-[#F6F3EC]'
+                            }`}
                         >
                           {card.title}
                         </div>
@@ -702,7 +707,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4 text-[12px] text-[#A8AA9D]">
-                    <span>Ready on Desktop & Web Browser</span>
+                    <span>Ready on Desktop (Mobile soon)</span>
                     <button
                       type="button"
                       onClick={() => navigateSection('docs')}
@@ -849,10 +854,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               >
                 <div className="max-w-[620px]">
                   <h2 className="font-serif text-[24px] sm:text-[28px] font-semibold text-[#F6F3EC]">
-                    Use it on your desktop or right in your browser.
+                    Use it on your desktop. Mobile is coming soon.
                   </h2>
                   <p className="mt-2 text-[14px] text-[#C8C7BD]">
-                    Download the Windows desktop app, launch the web app, or read the setup guide
+                    Download the Windows desktop app, manage your account, or read the setup guide
                     to get started.
                   </p>
                 </div>
@@ -938,9 +943,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                           key={mode.id}
                           type="button"
                           onClick={() => setPreviewShell(mode.id)}
-                          className={`relative inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
-                            active ? 'text-[#23281E]' : 'text-[#6E7166] hover:text-[#23281E]'
-                          }`}
+                          className={`relative inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px] font-medium transition-colors ${active ? 'text-[#23281E]' : 'text-[#6E7166] hover:text-[#23281E]'
+                            }`}
                         >
                           {active && (
                             <motion.span
@@ -1006,11 +1010,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                                 key={tab.id}
                                 type="button"
                                 onClick={() => setPreviewTab(tab.id)}
-                                className={`w-full text-left rounded-lg px-3 py-2 text-[12.5px] font-medium transition-colors ${
-                                  active
+                                className={`w-full text-left rounded-lg px-3 py-2 text-[12.5px] font-medium transition-colors ${active
                                     ? 'bg-[#B89260] text-[#FCFBF8]'
                                     : 'text-[#C8C7BD] hover:bg-white/10 hover:text-white'
-                                }`}
+                                  }`}
                               >
                                 {tab.label}
                               </button>
@@ -1245,26 +1248,23 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                           whileHover={{ x: selected ? 0 : 3 }}
                           whileTap={{ scale: 0.99 }}
                           onClick={() => setActiveModuleId(mod.id)}
-                          className={`w-full flex items-center justify-between gap-3 rounded-lg border px-4 py-3.5 text-left transition-colors ${
-                            selected
+                          className={`w-full flex items-center justify-between gap-3 rounded-lg border px-4 py-3.5 text-left transition-colors ${selected
                               ? 'border-[#2C3327] bg-[#2C3327] text-[#FCFBF8]'
                               : 'border-[#E6E0D3] bg-[#F8F5EE] text-[#23281E] hover:bg-[#EFEAE0]'
-                          }`}
+                            }`}
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             <span
-                              className={`font-mono text-[12px] shrink-0 ${
-                                selected ? 'text-[#D4AE78]' : 'text-[#9B7849]'
-                              }`}
+                              className={`font-mono text-[12px] shrink-0 ${selected ? 'text-[#D4AE78]' : 'text-[#9B7849]'
+                                }`}
                             >
                               {mod.index}
                             </span>
                             <span className="text-[14px] font-semibold truncate">{mod.name}</span>
                           </div>
                           <ChevronRight
-                            className={`h-4 w-4 shrink-0 ${
-                              selected ? 'text-[#D4AE78]' : 'text-[#8E9086]'
-                            }`}
+                            className={`h-4 w-4 shrink-0 ${selected ? 'text-[#D4AE78]' : 'text-[#8E9086]'
+                              }`}
                           />
                         </motion.button>
                       );
@@ -1341,7 +1341,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   {
                     icon: Layers,
                     title: 'Made for Desktop & Web',
-                    body: 'Use the full sidebar and split-screen views on your desktop app or open the same workspace in any modern web browser.',
+                    body: 'Use the full sidebar and split-screen views on your desktop app and mobile soon.',
                   },
                   {
                     icon: Landmark,
@@ -1380,7 +1380,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           )}
 
           {/* ================= 3. DOWNLOAD PAGE ================= */}
-          {section === 'download' && downloadView === 'downloads' && (
+          {section === 'download' && !desktopInstallerOpen && (
             <motion.div
               key="download-downloads"
               initial={{ opacity: 0, y: 14 }}
@@ -1388,7 +1388,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               exit={{ opacity: 0, y: -8, transition: { duration: 0.16, ease: EASE_OUT } }}
               className="mx-auto max-w-[1280px] px-5 py-10 sm:px-8 sm:py-14 space-y-10"
             >
-              {renderDownloadTabs()}
               <div className="border-b border-[#E6E0D3] pb-6 max-w-[660px]">
                 <div className="text-[12px] font-medium text-[#7D8075]">
                   Downloads · Desktop releases
@@ -1397,10 +1396,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   className="mt-2 font-serif font-semibold tracking-tight text-[#23281E] leading-[1.12]"
                   style={{ fontSize: 'clamp(2rem, 3.5vw, 2.75rem)', textWrap: 'balance' }}
                 >
-                  Use {storeName} on desktop or in your browser.
+                  Use {storeName} on desktop (mobile soon).
                 </h1>
                 <p className="mt-3 text-[15px] text-[#5C6055]">
-                  Get the desktop installer from the project release page or open the web app in your browser.
+                  Get the desktop installer from the project release page or manage your account on the web.
                   Android mobile support is in development.
                 </p>
                 <a
@@ -1440,11 +1439,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         transition: { duration: 0.3, delay: idx * 0.06, ease: EASE_OUT },
                       }}
                       whileHover={opt.comingSoon ? undefined : { y: -3 }}
-                      className={`rounded-xl border p-6 flex flex-col justify-between transition-shadow ${
-                        opt.comingSoon
+                      className={`rounded-xl border p-6 flex flex-col justify-between transition-shadow ${opt.comingSoon
                           ? 'border-[#E6E0D3] bg-[#F8F5EE] opacity-90'
                           : 'border-[#E6E0D3] bg-[#FCFBF8] hover:shadow-sm'
-                      }`}
+                        }`}
                     >
                       <div>
                         <div className="flex items-start justify-between gap-3">
@@ -1499,7 +1497,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                           >
                             {opt.id === 'web' ? (
                               <>
-                                <span>{isAuthenticated ? 'Open Web App' : 'Launch Web App'}</span>
+                                <span>{isAuthenticated ? 'My Account' : 'Sign In'}</span>
                                 <ArrowRight className="h-4 w-4" />
                               </>
                             ) : (
@@ -1551,10 +1549,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <div className="space-y-1">
                     <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[#2C3327]">
                       <Globe className="h-4 w-4 text-[#9B7849]" />
-                      <span>Web App</span>
+                      <span>Web Account</span>
                     </div>
                     <p className="text-[13px] text-[#5C6055]">
-                      Works in Chrome, Edge, or Safari with no installation needed.
+                      Sign in or sign out from any browser. The workspace opens in the desktop app only.
                     </p>
                   </div>
 
@@ -1572,36 +1570,183 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </motion.div>
           )}
 
-          {section === 'download' && downloadView !== 'downloads' && (
+          {section === 'download' && desktopInstallerOpen && (
             <motion.div
-              key={`download-${downloadView}`}
+              key={`desktop-installer-${desktopInstallerTab}`}
               initial={{ opacity: 0, y: 14 }}
               animate={{ opacity: 1, y: 0, transition: { duration: 0.28, ease: EASE_OUT } }}
               exit={{ opacity: 0, y: -8, transition: { duration: 0.16, ease: EASE_OUT } }}
-              className="mx-auto max-w-[1120px] px-5 py-10 sm:px-8 sm:py-14"
+              className="mx-auto max-w-[1120px] px-5 py-10 sm:px-8 sm:py-14 space-y-8"
             >
-              {renderDownloadTabs()}
+              <div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDesktopInstallerOpen(false);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="inline-flex items-center gap-2 text-[13px] font-medium text-[#5C6055] hover:text-[#23281E] transition-colors"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                  <span>Back to Downloads</span>
+                </button>
+              </div>
+              {renderDesktopInstallerTabs()}
               <div className="max-w-[760px] border-b border-[#E6E0D3] pb-6">
                 <div className="text-[12px] font-medium text-[#7D8075]">
                   Download · Desktop app
                 </div>
                 <h1 className="mt-2 font-serif text-[clamp(2rem,3.5vw,2.75rem)] font-semibold leading-tight tracking-tight text-[#23281E]">
-                  {downloadView === 'specifications'
-                    ? 'Specifications'
-                    : downloadView === 'changelog'
-                      ? 'Changelog'
-                      : 'Updates'}
+                  {desktopInstallerTab === 'download'
+                    ? 'Desktop App Installer'
+                    : desktopInstallerTab === 'specifications'
+                      ? 'Specifications'
+                      : desktopInstallerTab === 'changelog'
+                        ? 'Changelog'
+                        : 'Updates'}
                 </h1>
                 <p className="mt-3 text-[15px] leading-relaxed text-[#5C6055]">
-                  {downloadView === 'specifications'
-                    ? `How ${storeName} runs across desktop and web, and where workspace data is stored.`
-                    : downloadView === 'changelog'
-                      ? 'Browse published desktop releases, installer files, and their release notes.'
-                      : 'See the latest stable desktop release and how updates reach installed apps.'}
+                  {desktopInstallerTab === 'download'
+                    ? `Download the ${storeName} desktop installer for offline access, local SQLite storage, and receipt printing.`
+                    : desktopInstallerTab === 'specifications'
+                      ? `How ${storeName} runs across desktop and web, and where workspace data is stored.`
+                      : desktopInstallerTab === 'changelog'
+                        ? 'Browse published desktop releases, installer files, and their release notes.'
+                        : 'See the latest stable desktop release and how updates reach installed apps.'}
                 </p>
               </div>
 
-              {downloadView === 'specifications' && (
+              {desktopInstallerTab === 'download' && (
+                <div className="grid grid-cols-1 gap-5 lg:grid-cols-5">
+                  <section className="rounded-xl border border-[#E6E0D3] bg-[#FCFBF8] p-6 sm:p-8 lg:col-span-3 space-y-5">
+                    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#EFEAE0] pb-4">
+                      <div>
+                        <div className="text-[12px] font-semibold uppercase tracking-wide text-[#7D8075]">
+                          Latest stable release
+                        </div>
+                        <h2 className="mt-1 font-serif text-[26px] font-semibold text-[#23281E]">
+                          {releaseFeedLoading
+                            ? 'Checking releases…'
+                            : latestStableRelease?.name ?? latestStableRelease?.version ?? 'Desktop App'}
+                        </h2>
+                        {latestStableRelease?.publishedAt && (
+                          <p className="mt-1 text-[13px] text-[#7D8075]">
+                            {latestStableRelease.version} · Published{' '}
+                            {new Date(latestStableRelease.publishedAt).toLocaleDateString()}
+                          </p>
+                        )}
+                      </div>
+                      {latestStableRelease?.version && (
+                        <span className="rounded-full border border-[#E6E0D3] bg-[#F5F1E8] px-3 py-1 text-[12px] font-semibold text-[#2C3327] tabular-nums">
+                          {latestStableRelease.version}
+                        </span>
+                      )}
+                    </div>
+
+                    {latestStableRelease && latestStableRelease.assets.length > 0 ? (
+                      <div className="space-y-3">
+                        <h3 className="text-[12px] font-semibold uppercase tracking-wide text-[#7D8075]">
+                          Installer files
+                        </h3>
+                        <ul className="space-y-2.5">
+                          {latestStableRelease.assets.map((asset) => (
+                            <li
+                              key={asset.downloadUrl}
+                              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E6E0D3] bg-[#F8F5EE] px-4 py-3"
+                            >
+                              <div className="min-w-0">
+                                <div className="truncate text-[13.5px] font-semibold text-[#23281E]">
+                                  {asset.name}
+                                </div>
+                                {asset.size > 0 && (
+                                  <div className="text-[12px] text-[#7D8075] tabular-nums">
+                                    {(asset.size / (1024 * 1024)).toFixed(1)} MB
+                                  </div>
+                                )}
+                              </div>
+                              <a
+                                href={asset.downloadUrl}
+                                className="inline-flex items-center gap-2 rounded-lg bg-[#2C3327] px-3.5 py-2 text-[12.5px] font-semibold text-[#FCFBF8] hover:bg-[#3A4333] transition-colors shrink-0"
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                                <span>Download</span>
+                              </a>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : (
+                      <p className="text-[14px] leading-relaxed text-[#5C6055]">
+                        Install on your store computer for offline access and local receipt printing.
+                        Optional backups are user initiated. Review available installers on the
+                        GitHub Releases page.
+                      </p>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-4 pt-2">
+                      <a
+                        href={latestStableRelease?.url ?? DESKTOP_RELEASES_URL}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-2 rounded-lg bg-[#2C3327] px-4 py-2.5 text-[13px] font-semibold text-[#FCFBF8] hover:bg-[#3A4333] transition-colors"
+                      >
+                        <Download className="h-4 w-4" />
+                        <span>{latestStableRelease ? 'View release on GitHub' : 'View desktop releases'}</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDesktopInstallerTab('changelog');
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className="text-[13px] font-semibold text-[#2C3327] hover:text-[#9B7849]"
+                      >
+                        View all releases →
+                      </button>
+                    </div>
+
+                    {releaseLoadFailed && (
+                      <p role="status" className="text-[12.5px] text-[#7D8075]">
+                        Current release details are unavailable; the GitHub Releases page remains the fallback.
+                      </p>
+                    )}
+                  </section>
+
+                  <aside className="rounded-xl border border-[#E6E0D3] bg-[#F8F5EE] p-6 lg:col-span-2 space-y-4">
+                    <h2 className="font-serif text-[20px] font-semibold text-[#23281E]">
+                      Before you install
+                    </h2>
+                    <p className="text-[14px] leading-relaxed text-[#5C6055]">
+                      Desktop operational records are stored locally in SQLite so your register and
+                      stock tools keep working offline.
+                    </p>
+                    <div className="space-y-2 border-t border-[#E6E0D3] pt-4 text-[13px]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDesktopInstallerTab('specifications');
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className="block font-semibold text-[#2C3327] hover:text-[#9B7849]"
+                      >
+                        Read specifications →
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDesktopInstallerTab('updates');
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className="block font-semibold text-[#2C3327] hover:text-[#9B7849]"
+                      >
+                        How app updates work →
+                      </button>
+                    </div>
+                  </aside>
+                </div>
+              )}
+
+              {desktopInstallerTab === 'specifications' && (
                 <div className="mt-8 grid grid-cols-1 gap-5 md:grid-cols-2">
                   {[
                     {
@@ -1609,8 +1754,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       body: 'Windows, macOS, and Linux desktop package targets are configured. Check the project Releases page to see which installers have been published.',
                     },
                     {
-                      title: 'Web app',
-                      body: 'Use a modern browser to access the hosted workspace. Web sessions use online sign-in and the hosted workspace.',
+                      title: 'Web account',
+                      body: 'The website is for the landing pages and account sign-in/sign-out only. The workspace opens in the installed desktop app; a mobile app is coming soon.',
                     },
                     {
                       title: 'Desktop workspace data',
@@ -1636,7 +1781,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
               )}
 
-              {downloadView === 'updates' && (
+              {desktopInstallerTab === 'updates' && (
                 <div className="mt-8 grid grid-cols-1 gap-5 lg:grid-cols-5">
                   <section className="rounded-xl border border-[#E6E0D3] bg-[#FCFBF8] p-6 lg:col-span-3">
                     <div className="text-[12px] font-semibold uppercase tracking-wide text-[#7D8075]">Latest stable release</div>
@@ -1669,7 +1814,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        setDownloadView('changelog');
+                        setDesktopInstallerTab('changelog');
                         window.scrollTo({ top: 0, behavior: 'smooth' });
                       }}
                       className="mt-5 text-[13px] font-semibold text-[#2C3327] hover:text-[#9B7849]"
@@ -1680,7 +1825,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
               )}
 
-              {downloadView === 'changelog' && (
+              {desktopInstallerTab === 'changelog' && (
                 <div className="mt-8 space-y-5">
                   {releaseFeedLoading ? (
                     <div role="status" className="rounded-xl border border-[#E6E0D3] bg-[#FCFBF8] p-6 text-[14px] text-[#5C6055]">Loading published releases…</div>
@@ -1784,16 +1929,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                             whileHover={{ x: isCurrent ? 0 : 2 }}
                             whileTap={{ scale: 0.99 }}
                             onClick={() => setActiveDocId(doc.id)}
-                            className={`w-full flex items-start gap-2.5 rounded-lg px-3 py-2.5 text-left transition-colors ${
-                              isCurrent
+                            className={`w-full flex items-start gap-2.5 rounded-lg px-3 py-2.5 text-left transition-colors ${isCurrent
                                 ? 'bg-[#2C3327] text-[#FCFBF8]'
                                 : 'text-[#43473E] hover:bg-[#F5F1E8]'
-                            }`}
+                              }`}
                           >
                             <span
-                              className={`font-mono text-[11.5px] mt-0.5 shrink-0 ${
-                                isCurrent ? 'text-[#D4AE78]' : 'text-[#9B7849]'
-                              }`}
+                              className={`font-mono text-[11.5px] mt-0.5 shrink-0 ${isCurrent ? 'text-[#D4AE78]' : 'text-[#9B7849]'
+                                }`}
                             >
                               {doc.number}
                             </span>
@@ -1802,9 +1945,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                                 {doc.title}
                               </div>
                               <div
-                                className={`mt-0.5 text-[11px] ${
-                                  isCurrent ? 'text-[#C8C7BD]' : 'text-[#7D8075]'
-                                }`}
+                                className={`mt-0.5 text-[11px] ${isCurrent ? 'text-[#C8C7BD]' : 'text-[#7D8075]'
+                                  }`}
                               >
                                 {doc.category} · {doc.readTime}
                               </div>

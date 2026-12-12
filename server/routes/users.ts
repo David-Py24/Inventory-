@@ -16,6 +16,7 @@ import {
   resolveLocalWorkspace,
   resetLocalPasswordWithRecoveryKey,
   restoreLocalWorkspace,
+  updateLocalAccountEmail,
   verifyLocalCredentials,
 } from '../db/localAccounts.js';
 import { getSupabaseConnection } from '../db/supabaseClient.js';
@@ -43,8 +44,36 @@ usersRouter.get('/local/identity', requireAuth, (req: AuthedRequest, res, next) 
     if (!localAccountsEnabled || !req.localAccountId) throw new HttpError(403, 'A signed-in local account is required.');
     const account = getLocalAccountById(req.localAccountId);
     if (!account || account.status !== 'ACTIVE') throw new HttpError(403, 'The local account is unavailable.');
-    res.json({ accountId: account.id, workspaceId: account.workspace_id, name: account.name });
+    res.json({
+      accountId: account.id,
+      workspaceId: account.workspace_id,
+      name: account.name,
+      username: account.username,
+      email: account.email ?? '',
+    });
   } catch (err) {
+    next(err);
+  }
+});
+
+usersRouter.patch('/local/email', requireAuth, (req: AuthedRequest, res, next) => {
+  try {
+    if (!localAccountsEnabled || !req.localAccountId) {
+      throw new HttpError(403, 'A signed-in local account is required.');
+    }
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+    if (!rawEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+      throw new HttpError(400, 'Enter a valid email address.');
+    }
+    const updated = updateLocalAccountEmail(req.localAccountId, rawEmail);
+    sqlite.prepare('UPDATE users SET email = ? WHERE id = ?').run(updated.email, req.localAccountId);
+    sqlite.prepare('UPDATE workspace_settings SET owner_email = ?').run(updated.email ?? '');
+    res.json({ email: updated.email ?? '' });
+  } catch (err) {
+    if (err instanceof Error && /UNIQUE constraint/i.test(err.message)) {
+      next(new HttpError(409, 'That email address is already linked to another local account.'));
+      return;
+    }
     next(err);
   }
 });
@@ -593,7 +622,7 @@ usersRouter.post('/', requireAuth, async (req, res, next) => {
   }
 });
 
-usersRouter.patch('/:id', requireAuth, async (req, res, next) => {
+usersRouter.patch('/:id', requireAuth, async (req: AuthedRequest, res, next) => {
   try {
     const { id } = req.params;
     const existing = sqlite
@@ -629,8 +658,15 @@ usersRouter.patch('/:id', requireAuth, async (req, res, next) => {
     const updated = sqlite
       .prepare('SELECT * FROM users WHERE id = ?')
       .get(id) as unknown as SqliteUserRow;
+    if (localAccountsEnabled && req.localAccountId === id && b.email !== undefined) {
+      updateLocalAccountEmail(req.localAccountId, b.email ? String(b.email).trim() : null);
+    }
     res.json(toClientUser(updated));
   } catch (err) {
+    if (err instanceof Error && /UNIQUE constraint/i.test(err.message)) {
+      next(new HttpError(409, 'That email address is already linked to another local account.'));
+      return;
+    }
     next(err);
   }
 });

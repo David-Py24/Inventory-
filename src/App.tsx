@@ -19,6 +19,18 @@ import {
 import { api, AuthMode, getAuthMode, getAuthToken, isWebRuntime, setAuthModeStorage, setAuthToken } from './api/client';
 import { setActiveCurrency } from './utils/format';
 import {
+  isSupabaseClientConfigured,
+  loadSupabaseSession,
+  signInWithSupabasePassword,
+  signOutSupabase,
+  signUpWithSupabasePassword,
+} from './lib/supabase';
+import {
+  loadBrowserWorkspace,
+  resetBrowserWorkspaceVersion,
+  saveBrowserWorkspace,
+} from './lib/browserWorkspace';
+import {
   buildLandingHash,
   isLandingWindowQuery,
   openLandingWindow,
@@ -38,13 +50,15 @@ import { ProfilePage } from './pages/ProfilePage';
 import { SettingsPage, type SettingsSectionId } from './pages/SettingsPage';
 import { AuthPage } from './pages/AuthPage';
 import { LandingPage } from './pages/LandingPage';
+import { WebAccountPage } from './pages/WebAccountPage';
 import { OpeningLoadingScreen } from './components/OpeningLoadingScreen';
 import { OnboardingWizard } from './components/OnboardingWizard';
 import { UpdateNotificationToast } from './components/UpdateNotificationToast';
+import { DesktopWelcomeScreen } from './components/DesktopWelcomeScreen';
 
 const DEFAULT_SETTINGS: WorkspaceSettings = {
-  storeName: 'TallyLedger',
-  workspaceSubtitle: 'Financial Command Center',
+  storeName: 'ADB Hub',
+  workspaceSubtitle: 'Dashboard for your Store needs',
   ownerEmail: '',
   currency: 'PHP',
   defaultTimeframe: 'this_month',
@@ -174,7 +188,9 @@ function parseHashRoute(): PageRoute {
 export default function App() {
   const [state, setState] = useState<WorkspaceState>(() => getEmptyState());
   const [authMode, setAuthMode] = useState<AuthMode>(() => getAuthMode());
-  const [booting, setBooting] = useState<boolean>(() => Boolean(getAuthToken()) || !isWebRuntime);
+  const [booting, setBooting] = useState<boolean>(() =>
+    isWebRuntime ? Boolean(loadSupabaseSession()) : Boolean(getAuthToken()) || !isWebRuntime
+  );
   const [openingState, setOpeningState] = useState<{ active: boolean; isNewAccount: boolean }>({
     active: false,
     isNewAccount: false,
@@ -194,6 +210,7 @@ export default function App() {
     if (fromHash) return fromHash;
     return isLandingWindowQuery() ? 'overview' : null;
   });
+  const [desktopWelcomeDismissed, setDesktopWelcomeDismissed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [nightMode, setNightMode] = useState(loadNightMode);
   const isOnline = useOnlineStatus();
@@ -214,18 +231,30 @@ export default function App() {
   setActiveCurrency(state.settings.currency);
 
   useEffect(() => {
-    if (isWebRuntime) return;
+    // Browser runtime never uses desktop local accounts; skip the local-account probe entirely.
+    if (isWebRuntime) {
+      if (!getAuthToken()) setBooting(false);
+      return;
+    }
     api.getLocalAccountStatus()
-      .then((status) => setLocalAccountStatus({
-        enabled: status.enabled, setupRequired: status.setupRequired,
-        legacyDataAvailable: status.legacyDataAvailable, isLocalAdmin: Boolean(status.isLocalAdmin),
-      }))
-      .catch(() => setLocalAccountStatus({ enabled: true, setupRequired: true, legacyDataAvailable: false, isLocalAdmin: false }))
-      .finally(() => {
-        if (!isWebRuntime) {
+      .then((status) => {
+        setLocalAccountStatus({
+          enabled: status.enabled, setupRequired: status.setupRequired,
+          legacyDataAvailable: status.legacyDataAvailable, isLocalAdmin: Boolean(status.isLocalAdmin),
+        });
+        if (status.enabled || !isWebRuntime) {
           setAuthMode('offline');
           setAuthModeStorage('offline');
         }
+      })
+      .catch(() => {
+        if (!isWebRuntime) {
+          setLocalAccountStatus({ enabled: true, setupRequired: true, legacyDataAvailable: false, isLocalAdmin: false });
+          setAuthMode('offline');
+          setAuthModeStorage('offline');
+        }
+      })
+      .finally(() => {
         if (!getAuthToken()) setBooting(false);
       });
   }, []);
@@ -295,7 +324,48 @@ export default function App() {
     });
   }, []);
 
+  // Browser runtime: restore the Supabase session and load the RLS-protected cloud workspace.
+  const loadBrowserCloudWorkspace = useCallback(async () => {
+    const { user, workspace } = await loadBrowserWorkspace();
+    const nextSettings = workspace.settings
+      ? { ...DEFAULT_SETTINGS, ...workspace.settings }
+      : DEFAULT_SETTINGS;
+    setActiveCurrency(nextSettings.currency);
+    setState({
+      accounts: workspace.accounts,
+      inventory: workspace.inventory,
+      sales: workspace.sales,
+      notebookArchives: workspace.notebookArchives ?? [],
+      bills: workspace.bills,
+      sinkingFunds: workspace.sinkingFunds,
+      goals: workspace.goals,
+      transactions: workspace.transactions,
+      monthlyCashFlow: workspace.monthlyCashFlow,
+      users: [user],
+      currentUser: user,
+      settings: nextSettings,
+    });
+  }, []);
+
   useEffect(() => {
+    if (isWebRuntime) {
+      if (!loadSupabaseSession()) {
+        setBooting(false);
+        return;
+      }
+      let cancelled = false;
+      loadBrowserCloudWorkspace()
+        .catch(() => {
+          if (!cancelled) setState(getEmptyState());
+        })
+        .finally(() => {
+          if (!cancelled) setBooting(false);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+
     const token = getAuthToken();
     if (!token) {
       setBooting(false);
@@ -317,7 +387,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [loadWorkspaceFromBackend]);
+  }, [loadWorkspaceFromBackend, loadBrowserCloudWorkspace]);
 
   useEffect(() => {
     const landingTitles: Record<LandingSection, string> = {
@@ -354,6 +424,11 @@ export default function App() {
         }
         return;
       }
+      // Browser: signed-in users only ever see the account screen, never the workspace.
+      if (isWebRuntime) {
+        if (rawHash !== 'account') window.location.hash = '#/account';
+        return;
+      }
       if (rawHash === 'login' || rawHash === 'auth' || rawHash === '') {
         window.location.hash = '#/dashboard';
         setRoute('dashboard');
@@ -386,6 +461,21 @@ export default function App() {
     mode: AuthMode,
     syncFromCloud: boolean
   ): Promise<{ ok: boolean; error?: string }> => {
+    if (isWebRuntime) {
+      try {
+        if (!isSupabaseClientConfigured()) {
+          return { ok: false, error: 'Cloud sign-in is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY.' };
+        }
+        await signInWithSupabasePassword(identifier, password);
+        await loadBrowserCloudWorkspace();
+        window.location.hash = '#/account';
+        return { ok: true };
+      } catch (err) {
+        await signOutSupabase().catch(() => undefined);
+        resetBrowserWorkspaceVersion();
+        return { ok: false, error: err instanceof Error ? err.message : 'Login failed.' };
+      }
+    }
     try {
       const { user, token, authMode: resolvedMode, isLocalAdmin } = await api.login(
         identifier,
@@ -418,6 +508,25 @@ export default function App() {
     department: string;
     mode: AuthMode;
   }): Promise<{ ok: boolean; error?: string }> => {
+    if (isWebRuntime) {
+      try {
+        if (!isSupabaseClientConfigured()) {
+          return { ok: false, error: 'Cloud sign-up is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY.' };
+        }
+        if (!payload.email) return { ok: false, error: 'Email address is required.' };
+        const result = await signUpWithSupabasePassword(payload.email, payload.password);
+        if (!result.session) {
+          return { ok: false, error: 'Account created. Confirm your email address, then sign in.' };
+        }
+        await loadBrowserCloudWorkspace();
+        window.location.hash = '#/account';
+        return { ok: true };
+      } catch (err) {
+        await signOutSupabase().catch(() => undefined);
+        resetBrowserWorkspaceVersion();
+        return { ok: false, error: err instanceof Error ? err.message : 'Sign up failed.' };
+      }
+    }
     try {
       const { user, token, authMode: resolvedMode } = await api.signup(payload);
       setAuthToken(token);
@@ -511,6 +620,10 @@ export default function App() {
     setOnboardingActive(false);
     setOpeningState({ active: false, isNewAccount: false });
     setAuthToken(null);
+    if (isWebRuntime) {
+      resetBrowserWorkspaceVersion();
+      void signOutSupabase().catch(() => undefined);
+    }
     setState(getEmptyState());
     window.location.hash = '#/login';
   };
@@ -767,6 +880,25 @@ export default function App() {
   }, []);
 
   const handleSaveSettings = async (nextSettings: WorkspaceSettings) => {
+    if (isWebRuntime) {
+      await saveBrowserWorkspace({
+        accounts: state.accounts,
+        inventory: state.inventory,
+        sales: state.sales,
+        notebookArchives: state.notebookArchives,
+        bills: state.bills,
+        sinkingFunds: state.sinkingFunds,
+        goals: state.goals,
+        transactions: state.transactions,
+        monthlyCashFlow: state.monthlyCashFlow,
+        users: [],
+        settings: nextSettings,
+      });
+      const merged = { ...DEFAULT_SETTINGS, ...nextSettings };
+      setActiveCurrency(merged.currency);
+      setState((prev) => ({ ...prev, settings: merged }));
+      return;
+    }
     const saved = await api.saveSettings(nextSettings);
     const merged = { ...DEFAULT_SETTINGS, ...saved };
     setActiveCurrency(merged.currency);
@@ -834,6 +966,10 @@ export default function App() {
   const handleEnterWorkspaceFromLanding = () => {
     clearWindowQueryIfPresent();
     setLandingSection(null);
+    if (isWebRuntime) {
+      window.location.hash = '#/account';
+      return;
+    }
     setRoute('dashboard');
     window.location.hash = '#/dashboard';
   };
@@ -906,6 +1042,24 @@ export default function App() {
     );
   }
 
+  if (!isWebRuntime && !desktopWelcomeDismissed) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <AnimatePresence mode="wait" initial>
+          <PageTransition key="desktop-welcome">
+            <DesktopWelcomeScreen
+              storeName={state.settings.storeName}
+              workspaceSubtitle={state.settings.workspaceSubtitle}
+              isAuthenticated={isAuthenticated}
+              currentUserName={currentUser?.name}
+              onOpenApp={() => setDesktopWelcomeDismissed(true)}
+            />
+          </PageTransition>
+        </AnimatePresence>
+      </MotionConfig>
+    );
+  }
+
   // Render standalone Log In / Sign Up page ONLY when logged off
   if (!isAuthenticated || !currentUser) {
     return (
@@ -933,6 +1087,23 @@ export default function App() {
           isOnline={isOnline}
           authMode={authMode}
           durationSeconds={state.settings.notificationSettings?.durationSeconds}
+        />
+      </MotionConfig>
+    );
+  }
+
+  // Browser build: landing + sign-in/out only. The workspace UI is desktop (and later mobile) only.
+  if (isWebRuntime) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <WebAccountPage
+          storeName={state.settings.storeName}
+          userName={currentUser.name}
+          userEmail={currentUser.email}
+          onOpenLanding={() => {
+            window.location.hash = '#/landing';
+          }}
+          onLogout={handleLogout}
         />
       </MotionConfig>
     );

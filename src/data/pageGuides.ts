@@ -125,7 +125,7 @@ export const PAGE_GUIDES: Record<PageGuideId, PageGuideContent> = {
       },
       {
         term: 'Reorder Point',
-        meaning: 'The stock quantity where TallyLedger flags an item as Low Stock so you can restock in time.',
+        meaning: 'The stock quantity where ADB Hub flags an item as Low Stock so you can restock in time.',
       },
       {
         term: 'Stock Value',
@@ -167,7 +167,7 @@ export const PAGE_GUIDES: Record<PageGuideId, PageGuideContent> = {
       'Choose Notebook Archive in the channel filter, then select a notebook to see only its linked sales.',
       'Click any sale row to inspect order lines, collect an utang payment, or update/void the order.',
       'Open a notebook and use its Sales section to review or void entries from that notebook only.',
-      'Use Import notebook CSV when bringing historical paper logbook records into TallyLedger.',
+      'Use Import notebook CSV when bringing historical paper logbook records into ADB Hub.',
     ],
     terms: [
       {
@@ -377,7 +377,7 @@ export const PAGE_GUIDES: Record<PageGuideId, PageGuideContent> = {
     ],
     tips: [
       'Save a backup to Google Drive or your computer before importing large product lists.',
-      'Google Drive backup and Web & desktop sync appear automatically when running the TallyLedger desktop app.',
+      'Google Drive backup and Web & desktop sync appear automatically when running the ADB Hub desktop app.',
     ],
   },
 

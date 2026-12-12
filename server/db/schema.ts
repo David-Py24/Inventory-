@@ -88,8 +88,8 @@ export const monthlyCashFlow = pgTable('monthly_cash_flow', {
 
 export const workspaceSettings = pgTable('workspace_settings', {
   id: uuid('id').primaryKey().defaultRandom(),
-  storeName: text('store_name').notNull().default('TallyLedger'),
-  workspaceSubtitle: text('workspace_subtitle').notNull().default('Financial Command Center'),
+  storeName: text('store_name').notNull().default('ADB Hub'),
+  workspaceSubtitle: text('workspace_subtitle').notNull().default('Dashboard for your Store needs'),
   ownerEmail: text('owner_email').notNull().default(''),
   currency: text('currency').notNull().default('PHP'),
   defaultTimeframe: text('default_timeframe').notNull().default('this_month'),

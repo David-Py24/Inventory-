@@ -922,7 +922,7 @@ export const SalesPage: React.FC<SalesPageProps> = ({
 
         <div className="flex-1 min-h-0">
           <PosPage
-            storeName={settings.storeName || 'TallyLedger'}
+            storeName={settings.storeName || 'ADB Hub'}
             cashierName={cashierName}
             inventory={inventory}
             orders={posOrders}
@@ -939,7 +939,7 @@ export const SalesPage: React.FC<SalesPageProps> = ({
   if (notebookQrOpen && onAddNotebookArchive && onUpdateNotebookArchive && onDeleteNotebookArchive) {
     return (
       <NotebookArchiveQrSystem
-        storeName={settings.storeName || 'TallyLedger'}
+        storeName={settings.storeName || 'ADB Hub'}
         operatorName={cashierName}
         notebooks={notebookArchives}
         sales={sales}

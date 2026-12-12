@@ -1,8 +1,8 @@
 {
   "name": "tallyledger",
-  "productName": "TallyLedger",
+  "productName": "ADB Hub",
   "description": "Inventory management workspace",
-  "author": "TallyLedger",
+  "author": "ADB Hub",
   "private": true,
   "version": "0.1.0",
   "repository": {
@@ -76,7 +76,7 @@
   },
   "build": {
     "appId": "com.tallyledger.app",
-    "productName": "TallyLedger",
+    "productName": "ADB Hub",
     "directories": {
       "output": "release"
     },

@@ -1408,8 +1408,8 @@ workspaceRouter.put('/settings', requireAuth, (req, res, next) => {
       | undefined;
     const id = existing?.id ?? newId();
     const values = {
-      storeName: String(b.storeName ?? 'TallyLedger'),
-      workspaceSubtitle: String(b.workspaceSubtitle ?? 'Financial Command Center'),
+      storeName: String(b.storeName ?? 'ADB Hub'),
+      workspaceSubtitle: String(b.workspaceSubtitle ?? 'Dashboard for your Store needs'),
       ownerEmail: String(b.ownerEmail ?? ''),
       currency: String(b.currency ?? 'USD'),
       defaultTimeframe: String(b.defaultTimeframe ?? 'this_month'),

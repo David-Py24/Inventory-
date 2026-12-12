@@ -53,7 +53,7 @@ const CHANNELS: ('All' | SaleChannel)[] = [
 export const SalesReportGenerator: React.FC<SalesReportGeneratorProps> = ({
   sales,
   inventory,
-  storeName = 'TallyLedger',
+  storeName = 'ADB Hub',
   initialConfig,
   onClose,
 }) => {

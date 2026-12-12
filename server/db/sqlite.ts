@@ -177,8 +177,8 @@ sqlite.exec(`
 
   CREATE TABLE IF NOT EXISTS workspace_settings (
     id TEXT PRIMARY KEY,
-    store_name TEXT NOT NULL DEFAULT 'TallyLedger',
-    workspace_subtitle TEXT NOT NULL DEFAULT 'Financial Command Center',
+    store_name TEXT NOT NULL DEFAULT 'ADB Hub',
+    workspace_subtitle TEXT NOT NULL DEFAULT 'Dashboard for your Store needs',
     owner_email TEXT NOT NULL DEFAULT '',
     currency TEXT NOT NULL DEFAULT 'PHP',
     default_timeframe TEXT NOT NULL DEFAULT 'this_month',
@@ -386,8 +386,8 @@ function ensureLocalBootstrap(): void {
       )
       .run(
         newId(),
-        'TallyLedger',
-        'Financial Command Center',
+        'ADB Hub',
+        'Dashboard for your Store needs',
         'admin@tallyledger.local',
         'PHP',
         'this_month',

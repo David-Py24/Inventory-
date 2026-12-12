@@ -4,7 +4,18 @@ import { Check, ChevronDown, ChevronRight, Cloud, CloudUpload, Download, RotateC
 import { BusinessType, CurrencyCode, InventoryFieldKey, NotificationSettings, ReportsSettings, ReportsStatusScope, ReportsTimelinePreset, SaleChannel, SalesFieldKey, ShortcutAction, TimeframeKey, WorkspaceSettings } from '../types';
 import { REPORT_ACCENT_PRESETS } from '../utils/salesReportBuilder';
 import { CHANGELOG_ENTRIES } from '../utils/documentationParser';
-import { api, isWebRuntime, type HostedWorkspaceMergePreview, type WorkspaceSnapshot } from '../api/client';
+import { api, isWebRuntime, type HostedWorkspaceMergePreview, type LocalAccountIdentity, type WorkspaceSnapshot } from '../api/client';
+import {
+  ensureValidSupabaseSession,
+  fetchSupabaseSyncRecord,
+  isSupabaseClientConfigured,
+  loadSupabaseSession,
+  signInWithSupabasePassword,
+  signOutSupabase,
+  signUpWithSupabasePassword,
+  upsertSupabaseSyncRecord,
+  type SupabaseSession,
+} from '../lib/supabase';
 import { CURRENCY_OPTIONS } from '../utils/format';
 import {
   DEFAULT_INVENTORY_COLUMN_LABELS,
@@ -39,6 +50,16 @@ const SETTINGS_NAV_ITEMS: { id: SettingsSectionId; label: string }[] = [
   { id: 'local-accounts', label: 'Local accounts' },
 ];
 
+function maskEmail(email: string): string {
+  const trimmed = email.trim();
+  const atIndex = trimmed.indexOf('@');
+  if (atIndex <= 0) return trimmed;
+  const local = trimmed.slice(0, atIndex);
+  const domain = trimmed.slice(atIndex);
+  if (local.length <= 1) return `***${domain}`;
+  return `${local[0]}***${domain}`;
+}
+
 export const SettingsPage: React.FC<SettingsPageProps> = ({
   settings,
   isOnline = true,
@@ -62,32 +83,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     message: string;
   } | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
-  const [cloudBusy, setCloudBusy] = useState<'push' | 'merge' | null>(null);
-  const [backupPreview, setBackupPreview] = useState<{
-    snapshot: WorkspaceSnapshot;
-    localCounts: Record<string, number>;
-    cloudCounts: Record<string, number>;
-    cloudHasData: boolean;
-    backedUpAt: string | null;
-  } | null>(null);
-  const [mergePreview, setMergePreview] = useState<{
-    snapshot: WorkspaceSnapshot;
-    result: HostedWorkspaceMergePreview;
-    direction: 'to-hosted' | 'to-desktop';
-  } | null>(null);
-  const [cloudApiUrl, setCloudApiUrl] = useState(() => {
-    try {
-      return localStorage.getItem('tallyledger_cloud_backup_api_url') || import.meta.env.VITE_CLOUD_BACKUP_API_URL || '';
-    } catch {
-      return import.meta.env.VITE_CLOUD_BACKUP_API_URL || '';
-    }
-  });
-  const [cloudAccessToken, setCloudAccessToken] = useState('');
-  const [lastCloudBackupAt, setLastCloudBackupAt] = useState<string | null>(null);
-  const [cloudNotice, setCloudNotice] = useState<{
-    type: 'success' | 'error';
-    message: string;
-  } | null>(null);
   const [localAccounts, setLocalAccounts] = useState<Array<{ id: string; name: string; username: string; email: string | null; status: string; is_admin: number; created_at: string }>>([]);
   const [newLocalName, setNewLocalName] = useState('');
   const [newLocalUsername, setNewLocalUsername] = useState('');
@@ -99,27 +94,175 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [archiveConfirmation, setArchiveConfirmation] = useState<{ id: string; username: string } | null>(null);
   const [sqliteBackupBusy, setSqliteBackupBusy] = useState<'export' | 'restore' | null>(null);
   const [sqliteBackupNotice, setSqliteBackupNotice] = useState<string | null>(null);
-  const [driveIdentity, setDriveIdentity] = useState<{ accountId: string; workspaceId: string; name: string } | null>(null);
+  const [driveIdentity, setDriveIdentity] = useState<LocalAccountIdentity | null>(null);
+  const [supabaseEmailInput, setSupabaseEmailInput] = useState('');
+  const [editingCloudEmail, setEditingCloudEmail] = useState(false);
+  const [supabasePassword, setSupabasePassword] = useState('');
+  const [supabaseSession, setSupabaseSession] = useState<SupabaseSession | null>(null);
+  const [supabaseRemoteSync, setSupabaseRemoteSync] = useState<{
+    syncedAt: string;
+    counts: Record<string, number>;
+    email: string;
+  } | null>(null);
+  const [supabaseBusy, setSupabaseBusy] = useState<'email' | 'auth' | 'push' | 'pull' | null>(null);
+  const [supabaseNotice, setSupabaseNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [supabasePullPreview, setSupabasePullPreview] = useState<{
+    snapshot: WorkspaceSnapshot;
+    result: HostedWorkspaceMergePreview;
+    syncedAt: string;
+  } | null>(null);
   const [driveStatus, setDriveStatus] = useState<{ configured: boolean; connected: boolean; email: string } | null>(null);
   const [driveBusy, setDriveBusy] = useState<'connect' | 'backup' | 'restore' | 'list' | 'disconnect' | null>(null);
   const [driveNotice, setDriveNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [driveBackupPreview, setDriveBackupPreview] = useState<{ workspaceId: string; accountName: string; schemaVersion: number; exportedAt: string; bytes: Uint8Array; fileName: string } | null>(null);
   const [driveBackups, setDriveBackups] = useState<Array<{ id: string; name: string; size: string; modifiedTime: string; appProperties?: Record<string, string> }>>([]);
   const [selectedDriveBackup, setSelectedDriveBackup] = useState<{ id: string; name: string; modifiedTime: string; sourceWorkspaceId: string; schemaVersion: number } | null>(null);
-  const [showAdvancedSync, setShowAdvancedSync] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const sqliteRestoreInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (isWebRuntime || !localAccountsEnabled) return;
     api.getLocalAccountIdentity().then(async (identity) => {
       setDriveIdentity(identity);
+      setSupabaseEmailInput(identity.email ?? '');
       const status = await window.tallyLedger?.drive.status(identity.workspaceId);
       if (status) setDriveStatus(status);
     }).catch((err) => {
       setDriveNotice({ type: 'error', message: err instanceof Error ? err.message : 'Could not check Google Drive.' });
     });
   }, [localAccountsEnabled]);
+
+  const handleSaveLocalSupabaseEmail = async () => {
+    setSupabaseBusy('email');
+    setSupabaseNotice(null);
+    try {
+      const updated = await api.updateLocalAccountEmail(supabaseEmailInput.trim());
+      setDriveIdentity((prev) => (prev ? { ...prev, email: updated.email } : prev));
+      setSupabaseEmailInput(updated.email);
+      setEditingCloudEmail(false);
+      setSupabaseSession(null);
+      setSupabaseNotice({ type: 'success', message: `Saved email "${updated.email}" to your account.` });
+    } catch (err) {
+      setSupabaseNotice({ type: 'error', message: err instanceof Error ? err.message : 'Could not save your email address.' });
+    } finally {
+      setSupabaseBusy(null);
+    }
+  };
+
+  const handleSupabaseAuth = async (mode: 'signin' | 'signup') => {
+    const linkedEmail = (driveIdentity?.email ?? '').trim();
+    if (!linkedEmail) {
+      setSupabaseNotice({ type: 'error', message: 'Save an email address to your account first.' });
+      return;
+    }
+    if (supabasePassword.length < 6) {
+      setSupabaseNotice({ type: 'error', message: 'Enter a password of at least 6 characters.' });
+      return;
+    }
+    setSupabaseBusy('auth');
+    setSupabaseNotice(null);
+    try {
+      if (mode === 'signin') {
+        const session = await signInWithSupabasePassword(linkedEmail, supabasePassword);
+        setSupabaseSession(session);
+        setSupabasePassword('');
+        const remote = await fetchSupabaseSyncRecord(session).catch(() => null);
+        if (remote) {
+          setSupabaseRemoteSync({ syncedAt: remote.synced_at, counts: remote.counts, email: remote.email });
+        }
+        setSupabaseNotice({ type: 'success', message: `Connected as ${session.user.email}.` });
+      } else {
+        const res = await signUpWithSupabasePassword(linkedEmail, supabasePassword);
+        setSupabasePassword('');
+        if (res.session) {
+          setSupabaseSession(res.session);
+          setSupabaseNotice({ type: 'success', message: `Cloud account created and connected as ${res.session.user.email}.` });
+        } else {
+          setSupabaseNotice({ type: 'success', message: 'Account created. Check your email inbox to confirm before signing in.' });
+        }
+      }
+    } catch (err) {
+      setSupabaseNotice({ type: 'error', message: err instanceof Error ? err.message : 'Could not connect to your cloud account.' });
+    } finally {
+      setSupabaseBusy(null);
+    }
+  };
+
+  const handleSupabasePush = async () => {
+    const linkedEmail = (driveIdentity?.email ?? '').trim();
+    if (!linkedEmail) {
+      setSupabaseNotice({ type: 'error', message: 'Save an email address on your account before syncing.' });
+      return;
+    }
+    setSupabaseBusy('push');
+    setSupabaseNotice(null);
+    try {
+      const session = await ensureValidSupabaseSession();
+      if (!session) throw new Error('Sign in to your cloud account first.');
+      const local = await api.getLocalBackupSnapshot();
+      const saved = await upsertSupabaseSyncRecord(session, {
+        email: linkedEmail,
+        localAccountId: driveIdentity?.accountId,
+        localUsername: driveIdentity?.username,
+        payload: local.snapshot,
+        counts: local.counts,
+      });
+      setSupabaseRemoteSync({ syncedAt: saved.synced_at, counts: saved.counts, email: saved.email });
+      const total = Object.values(local.counts).reduce((sum, count) => sum + count, 0);
+      setSupabaseNotice({ type: 'success', message: `Saved ${total} records to your cloud account (${linkedEmail}).` });
+    } catch (err) {
+      setSupabaseNotice({ type: 'error', message: err instanceof Error ? err.message : 'Could not save to your cloud account.' });
+    } finally {
+      setSupabaseBusy(null);
+    }
+  };
+
+  const handleSupabasePullPreview = async () => {
+    setSupabaseBusy('pull');
+    setSupabaseNotice(null);
+    try {
+      const session = await ensureValidSupabaseSession();
+      if (!session) throw new Error('Sign in to your cloud account first.');
+      const remote = await fetchSupabaseSyncRecord(session);
+      if (!remote) {
+        setSupabaseNotice({ type: 'error', message: 'No saved cloud backup was found for this account yet.' });
+        return;
+      }
+      setSupabaseRemoteSync({ syncedAt: remote.synced_at, counts: remote.counts, email: remote.email });
+      const result = await api.previewLocalWorkspaceMerge(remote.payload);
+      setSupabasePullPreview({ snapshot: remote.payload, result, syncedAt: remote.synced_at });
+    } catch (err) {
+      setSupabaseNotice({ type: 'error', message: err instanceof Error ? err.message : 'Could not check your cloud backup.' });
+    } finally {
+      setSupabaseBusy(null);
+    }
+  };
+
+  const handleConfirmSupabasePull = async () => {
+    if (!supabasePullPreview) return;
+    setSupabaseBusy('pull');
+    setSupabaseNotice(null);
+    try {
+      const result = await api.mergeIntoLocalWorkspace(supabasePullPreview.snapshot);
+      const totalAdded = Object.values(result.addedCounts).reduce((sum, count) => sum + count, 0);
+      setSupabasePullPreview(null);
+      setSupabaseNotice({
+        type: 'success',
+        message: `Restored from cloud. Added ${totalAdded} new records while keeping your existing data.`,
+      });
+    } catch (err) {
+      setSupabaseNotice({ type: 'error', message: err instanceof Error ? err.message : 'Could not restore from your cloud backup.' });
+    } finally {
+      setSupabaseBusy(null);
+    }
+  };
+
+  const handleSupabaseSignOut = async () => {
+    await signOutSupabase();
+    setSupabaseSession(null);
+    setSupabaseRemoteSync(null);
+    setSupabasePullPreview(null);
+    setSupabaseNotice({ type: 'success', message: 'Disconnected from your cloud account.' });
+  };
 
   const handleConnectDrive = async () => {
     if (!driveIdentity || !window.tallyLedger?.drive) return;
@@ -319,10 +462,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     }
   };
 
-  const handleRestoreLocalSqlite = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
+  const handleRestoreLocalSqliteFile = async (file: File) => {
     if (!window.confirm(`Restore ${file.name} into this account? We'll save an automatic backup of your current data first.`)) return;
     setSqliteBackupBusy('restore');
     setSqliteBackupNotice(null);
@@ -334,131 +474,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       setSqliteBackupNotice(err instanceof Error ? err.message : 'Could not restore the backup file.');
     } finally {
       setSqliteBackupBusy(null);
-    }
-  };
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('tallyledger_cloud_backup_api_url', cloudApiUrl.trim());
-    } catch {
-      // URL is non-secret; keeping it is optional.
-    }
-  }, [cloudApiUrl]);
-
-  const handleCloudBackup = async () => {
-    setCloudBusy('push');
-    setCloudNotice(null);
-    try {
-      if (!/^https:\/\//i.test(cloudApiUrl) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(cloudApiUrl)) {
-        throw new Error('Enter a valid online store address starting with https://.');
-      }
-      if (!cloudAccessToken.trim()) throw new Error('Enter your sync key.');
-      const local = await api.getLocalBackupSnapshot();
-      const cloud = await api.previewHostedCloudBackup(cloudApiUrl, cloudAccessToken.trim());
-      setBackupPreview({ snapshot: local.snapshot, localCounts: local.counts, ...cloud });
-      setLastCloudBackupAt(cloud.backedUpAt);
-    } catch (err) {
-      setCloudNotice({
-        type: 'error',
-        message: err instanceof Error ? err.message : 'Could not check your online backup.',
-      });
-    } finally {
-      setCloudBusy(null);
-    }
-  };
-
-  const confirmCloudBackup = async () => {
-    setCloudBusy('push');
-    setCloudNotice(null);
-    try {
-      if (!backupPreview) throw new Error('Review your backup summary before saving.');
-      const res = await api.uploadHostedCloudBackup(cloudApiUrl, cloudAccessToken.trim(), backupPreview.snapshot);
-      setLastCloudBackupAt(res.backedUpAt);
-      setCloudNotice({
-        type: 'success',
-        message: 'Online backup saved. Your data also remains saved on this computer.',
-      });
-    } catch (err) {
-      setCloudNotice({
-        type: 'error',
-        message: err instanceof Error ? err.message : 'Online backup failed.',
-      });
-    } finally {
-      setCloudBusy(null);
-      setBackupPreview(null);
-    }
-  };
-
-  const handleHostedMergePreview = async () => {
-    setCloudBusy('merge');
-    setCloudNotice(null);
-    try {
-      if (!/^https:\/\//i.test(cloudApiUrl) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(cloudApiUrl)) {
-        throw new Error('Enter a valid online store address starting with https://.');
-      }
-      if (!cloudAccessToken.trim()) throw new Error('Enter your sync key.');
-      const local = await api.getLocalBackupSnapshot();
-      const result = await api.previewHostedWorkspaceMerge(
-        cloudApiUrl,
-        cloudAccessToken.trim(),
-        local.snapshot
-      );
-      setMergePreview({ snapshot: local.snapshot, result, direction: 'to-hosted' });
-    } catch (err) {
-      setCloudNotice({
-        type: 'error',
-        message: err instanceof Error ? err.message : 'Could not review the transfer to web.',
-      });
-    } finally {
-      setCloudBusy(null);
-    }
-  };
-
-  const handleDesktopMergePreview = async () => {
-    setCloudBusy('merge');
-    setCloudNotice(null);
-    try {
-      if (!/^https:\/\//i.test(cloudApiUrl) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(cloudApiUrl)) {
-        throw new Error('Enter a valid online store address starting with https://.');
-      }
-      if (!cloudAccessToken.trim()) throw new Error('Enter your sync key.');
-      const hosted = await api.getHostedWorkspaceSnapshot(cloudApiUrl, cloudAccessToken.trim());
-      const result = await api.previewLocalWorkspaceMerge(hosted.snapshot);
-      setMergePreview({ snapshot: hosted.snapshot, result, direction: 'to-desktop' });
-    } catch (err) {
-      setCloudNotice({
-        type: 'error',
-        message: err instanceof Error ? err.message : 'Could not review the transfer from web.',
-      });
-    } finally {
-      setCloudBusy(null);
-    }
-  };
-
-  const confirmHostedMerge = async () => {
-    setCloudBusy('merge');
-    setCloudNotice(null);
-    try {
-      if (!mergePreview) throw new Error('Review the summary before syncing.');
-      const result = mergePreview.direction === 'to-hosted'
-        ? await api.mergeHostedWorkspace(cloudApiUrl, cloudAccessToken.trim(), mergePreview.snapshot)
-        : await api.mergeIntoLocalWorkspace(mergePreview.snapshot);
-      const totalAdded = Object.values(result.addedCounts).reduce((sum, count) => sum + count, 0);
-      setCloudNotice({
-        type: 'success',
-        message: `${mergePreview.direction === 'to-hosted' ? 'Web' : 'Desktop'} sync completed. Added ${totalAdded} new records while keeping all existing records.`,
-      });
-      if (mergePreview.direction === 'to-desktop') {
-        window.setTimeout(() => window.location.reload(), 1200);
-      }
-    } catch (err) {
-      setCloudNotice({
-        type: 'error',
-        message: err instanceof Error ? err.message : 'Sync failed.',
-      });
-    } finally {
-      setCloudBusy(null);
-      setMergePreview(null);
     }
   };
 
@@ -510,8 +525,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     e?.preventDefault();
     onSaveSettings({
       ...draft,
-      storeName: draft.storeName.trim() || 'TallyLedger',
-      workspaceSubtitle: draft.workspaceSubtitle.trim() || 'Financial Command Center',
+      storeName: draft.storeName.trim() || 'ADB Hub',
+      workspaceSubtitle: draft.workspaceSubtitle.trim() || 'Dashboard for your Store needs',
       ownerEmail: draft.ownerEmail.trim() || settings.ownerEmail,
       defaultReorderPoint: Math.max(0, Number(draft.defaultReorderPoint) || 0),
       inventoryColumnLabels: sanitizeInventoryColumnLabels(draft.inventoryColumnLabels),
@@ -522,7 +537,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+    if (localAccountsEnabled && file.name.toLowerCase().endsWith('.sqlite')) {
+      void handleRestoreLocalSqliteFile(file);
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       const ok = onImportBackup(String(reader.result ?? ''));
@@ -531,13 +551,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           ? { type: 'success', message: 'Backup restored successfully.' }
           : {
             type: 'error',
-            message: 'Invalid backup file. Please choose a valid TallyLedger backup file.',
+            message: 'Invalid backup file. Please choose a valid ADB Hub backup file.',
           }
       );
       window.setTimeout(() => setImportStatus(null), 3500);
     };
     reader.readAsText(file);
-    e.target.value = '';
   };
 
   return (
@@ -624,7 +643,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                       required
                       value={draft.storeName}
                       onChange={(e) => setDraft({ ...draft, storeName: e.target.value })}
-                      placeholder="TallyLedger"
+                      placeholder="ADB Hub"
                       className="w-full rounded-lg border border-[#DDD6C7] bg-white px-3 py-2 text-[13px] text-[#23281E] focus:border-[#B89260] focus:outline-none focus:ring-2 focus:ring-[#B89260]/20"
                     />
                   </div>
@@ -641,7 +660,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                       type="text"
                       value={draft.workspaceSubtitle}
                       onChange={(e) => setDraft({ ...draft, workspaceSubtitle: e.target.value })}
-                      placeholder="Financial Command Center"
+                      placeholder="Dashboard for your Store needs"
                       className="w-full rounded-lg border border-[#DDD6C7] bg-white px-3 py-2 text-[13px] text-[#23281E] focus:border-[#B89260] focus:outline-none focus:ring-2 focus:ring-[#B89260]/20"
                     />
                   </div>
@@ -1538,68 +1557,66 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               )}
 
               <section className="rounded-xl border border-[#E6E0D3] bg-[#FCFBF8] p-5 sm:p-6">
-                <div className="border-b border-[#EFEAE0] pb-3.5 mb-4">
+                <div className="mb-4">
                   <h3 className="text-[14px] font-semibold text-[#23281E]">
                     Save backup to this computer
                   </h3>
                   <p className="mt-0.5 text-[12.5px] text-[#6E7166]">
-                    Download a backup file of your sales, inventory, accounts, and settings, or restore from a saved file.
+                    Download a copy of your store data, or restore from a saved file.
                   </p>
                 </div>
 
-                {localAccountsEnabled && (
-                  <div className="mb-4 border-b border-[#EFEAE0] pb-4">
-                    <p className="mb-2.5 text-[12px] font-medium text-[#5C6055]">
-                      Full computer backup (recommended for moving to another computer)
-                    </p>
-                    <div className="flex flex-wrap gap-2.5">
-                      <button type="button" disabled={sqliteBackupBusy !== null} onClick={() => void handleExportLocalSqlite()} className="inline-flex items-center gap-2 rounded-lg border border-[#DDD6C7] bg-[#F8F5EE] px-3.5 py-2 text-[12.5px] font-medium text-[#2C3327] hover:bg-[#EFE9DC] disabled:opacity-50 transition-colors">
-                        <Download className="h-3.5 w-3.5" />
-                        <span>{sqliteBackupBusy === 'export' ? 'Downloading…' : 'Download full backup'}</span>
-                      </button>
-                      <button type="button" disabled={sqliteBackupBusy !== null} onClick={() => sqliteRestoreInputRef.current?.click()} className="inline-flex items-center gap-2 rounded-lg border border-[#DDD6C7] bg-[#F8F5EE] px-3.5 py-2 text-[12.5px] font-medium text-[#2C3327] hover:bg-[#EFE9DC] disabled:opacity-50 transition-colors">
-                        <Upload className="h-3.5 w-3.5" />
-                        <span>{sqliteBackupBusy === 'restore' ? 'Restoring…' : 'Restore full backup'}</span>
-                      </button>
-                      <input ref={sqliteRestoreInputRef} type="file" accept=".sqlite,application/vnd.sqlite3" onChange={(event) => void handleRestoreLocalSqlite(event)} className="hidden" />
-                    </div>
-                    {sqliteBackupNotice && <p role="status" className="mt-3 text-[12px] text-[#6E7166]">{sqliteBackupNotice}</p>}
-                  </div>
-                )}
-
-                <div>
+                <div className="flex flex-wrap items-center gap-2.5">
                   {localAccountsEnabled && (
-                    <p className="mb-2.5 text-[12px] font-medium text-[#5C6055]">
-                      Portable backup file (works across web and desktop)
-                    </p>
-                  )}
-                  <div className="flex flex-wrap items-center gap-2.5">
                     <button
                       type="button"
-                      onClick={onExportBackup}
-                      className="inline-flex items-center gap-2 rounded-lg border border-[#DDD6C7] bg-[#F8F5EE] px-3.5 py-2 text-[12.5px] font-medium text-[#2C3327] hover:bg-[#EFE9DC] transition-colors"
+                      disabled={sqliteBackupBusy !== null}
+                      onClick={() => void handleExportLocalSqlite()}
+                      className="inline-flex items-center gap-2 rounded-lg border border-[#DDD6C7] bg-[#F8F5EE] px-3.5 py-2 text-[12.5px] font-medium text-[#2C3327] hover:bg-[#EFE9DC] disabled:opacity-50 transition-colors"
                     >
                       <Download className="h-3.5 w-3.5" />
-                      <span>Download portable backup</span>
+                      <span>{sqliteBackupBusy === 'export' ? 'Downloading…' : 'Download full backup'}</span>
                     </button>
+                  )}
 
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="inline-flex items-center gap-2 rounded-lg border border-[#DDD6C7] bg-[#F8F5EE] px-3.5 py-2 text-[12.5px] font-medium text-[#2C3327] hover:bg-[#EFE9DC] transition-colors"
-                    >
-                      <Upload className="h-3.5 w-3.5" />
-                      <span>Restore from file</span>
-                    </button>
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="application/json,.json"
-                      onChange={handleFileChange}
-                      className="hidden"
-                    />
-                  </div>
+                  <button
+                    type="button"
+                    onClick={onExportBackup}
+                    className="inline-flex items-center gap-2 rounded-lg border border-[#DDD6C7] bg-[#F8F5EE] px-3.5 py-2 text-[12.5px] font-medium text-[#2C3327] hover:bg-[#EFE9DC] transition-colors"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Download portable backup</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={sqliteBackupBusy !== null}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-2 rounded-lg border border-[#DDD6C7] bg-[#F8F5EE] px-3.5 py-2 text-[12.5px] font-medium text-[#2C3327] hover:bg-[#EFE9DC] disabled:opacity-50 transition-colors"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>{sqliteBackupBusy === 'restore' ? 'Restoring…' : 'Restore from file'}</span>
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept={localAccountsEnabled ? '.sqlite,application/vnd.sqlite3,application/json,.json' : 'application/json,.json'}
+                    onChange={handleFileChange}
+                    className="hidden"
+                  />
                 </div>
+
+                {localAccountsEnabled && (
+                  <p className="mt-3 text-[11.5px] text-[#6E7166]">
+                    Full backup (.sqlite) is best for moving to another computer. Portable backup (.json) works across web and desktop.
+                  </p>
+                )}
+
+                {sqliteBackupNotice && (
+                  <p role="status" className="mt-3 text-[12px] text-[#6E7166]">
+                    {sqliteBackupNotice}
+                  </p>
+                )}
 
                 {importStatus && (
                   <div
@@ -1613,180 +1630,201 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 )}
               </section>
 
-              {!isWebRuntime && (
-                <section className="rounded-xl border border-[#E6E0D3] bg-[#FCFBF8] p-5 sm:p-6">
-                  <button
-                    type="button"
-                    onClick={() => setShowAdvancedSync((prev) => !prev)}
-                    className="flex w-full items-center justify-between gap-2 text-left"
-                    aria-expanded={showAdvancedSync}
-                  >
+              {!isWebRuntime && localAccountsEnabled && (
+                <section className="rounded-xl border border-[#E6E0D3] bg-[#FCFBF8] p-5 sm:p-6 space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <h3 className="text-[14px] font-semibold text-[#23281E] flex items-center gap-2">
                         <Cloud className="h-4 w-4 text-[#6E7166]" />
-                        <span>Advanced: Web &amp; desktop sync</span>
+                        <span>Cloud account sync</span>
                       </h3>
                       <p className="mt-0.5 text-[12.5px] text-[#6E7166]">
-                        Optional tools for syncing data between this desktop app and your online web store.
+                        Link your email address to manually save or restore your store data in your private cloud account.
                       </p>
                     </div>
-                    {showAdvancedSync ? (
-                      <ChevronDown className="h-4 w-4 shrink-0 text-[#6E7166]" />
-                    ) : (
-                      <ChevronRight className="h-4 w-4 shrink-0 text-[#6E7166]" />
+                    {supabaseSession && (
+                      <button
+                        type="button"
+                        onClick={handleSupabaseSignOut}
+                        className="rounded-lg border border-[#DDD6C7] bg-white px-3 py-1.5 text-[12px] font-medium text-[#2C3327] hover:bg-[#F8F5EE]"
+                      >
+                        Disconnect
+                      </button>
                     )}
-                  </button>
+                  </div>
 
-                  {showAdvancedSync && (
-                    <div className="mt-4 border-t border-[#EFEAE0] pt-4">
-                      <div className="mb-4 grid gap-3 sm:grid-cols-2">
-                        <label className="text-[12px] font-medium text-[#6E7166]">
-                          Online store address
-                          <input value={cloudApiUrl} onChange={(event) => { setCloudApiUrl(event.target.value); setBackupPreview(null); setMergePreview(null); }} placeholder="https://your-store.example.com" spellCheck={false} autoComplete="url" className="mt-1 w-full rounded-lg border border-[#DDD6C7] bg-white px-3 py-2 text-[13px] text-[#23281E] outline-none focus:border-[#9E825E]" />
-                        </label>
-                        <label className="text-[12px] font-medium text-[#6E7166]">
-                          Sync key
-                          <input type="password" value={cloudAccessToken} onChange={(event) => { setCloudAccessToken(event.target.value); setBackupPreview(null); setMergePreview(null); }} placeholder="Provided by your account owner" autoComplete="new-password" className="mt-1 w-full rounded-lg border border-[#DDD6C7] bg-white px-3 py-2 text-[13px] text-[#23281E] outline-none focus:border-[#9E825E]" />
-                          <span className="mt-1 block text-[10.5px] font-normal">For your security, you&apos;ll be asked to re-enter this key next time.</span>
-                        </label>
-                      </div>
-                      <p className="mb-3 text-[12px] text-[#6E7166]">
-                        Last online backup: <span className="font-medium text-[#23281E]">{lastCloudBackupAt ? new Date(lastCloudBackupAt).toLocaleString() : 'Not checked yet'}</span>
-                      </p>
-
-                      {!isOnline && (
-                        <p className="mb-3 text-[11.5px] text-[#9B3B2B]">
-                          You are offline. Online sync is unavailable until you reconnect.
-                        </p>
-                      )}
-                      <div className="flex flex-wrap items-center gap-2.5">
-                        <button
-                          type="button"
-                          disabled={cloudBusy !== null || !isOnline}
-                          onClick={handleCloudBackup}
-                          title={!isOnline ? 'No internet connection. Online backup disabled.' : undefined}
-                          className="inline-flex items-center gap-2 rounded-lg bg-[#2C3327] px-3.5 py-2 text-[12.5px] font-medium text-[#FCFBF8] hover:bg-[#3A4333] disabled:opacity-50 transition-colors"
-                        >
-                          <CloudUpload className="h-3.5 w-3.5" />
-                          <span>{cloudBusy === 'push' ? 'Checking…' : 'Save copy online'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={cloudBusy !== null || !isOnline}
-                          onClick={handleHostedMergePreview}
-                          title={!isOnline ? 'No internet connection. Sync disabled.' : undefined}
-                          className="inline-flex items-center gap-2 rounded-lg border border-[#9E825E] bg-white px-3.5 py-2 text-[12.5px] font-medium text-[#2C3327] hover:bg-[#F8F5EE] disabled:opacity-50 transition-colors"
-                        >
-                          <Upload className="h-3.5 w-3.5" />
-                          <span>{cloudBusy === 'merge' ? 'Checking…' : 'Send desktop data to web'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={cloudBusy !== null || !isOnline}
-                          onClick={handleDesktopMergePreview}
-                          title={!isOnline ? 'No internet connection. Sync disabled.' : undefined}
-                          className="inline-flex items-center gap-2 rounded-lg border border-[#9E825E] bg-white px-3.5 py-2 text-[12.5px] font-medium text-[#2C3327] hover:bg-[#F8F5EE] disabled:opacity-50 transition-colors"
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                          <span>{cloudBusy === 'merge' ? 'Checking…' : 'Bring web data to this computer'}</span>
-                        </button>
-                      </div>
-
-                      {backupPreview && (
-                        <div className="mt-4 rounded-lg border border-[#D8C8A9] bg-[#F8F5EE] p-4">
-                          <h4 className="text-[13px] font-semibold text-[#23281E]">Confirm online backup</h4>
-                          <p className="mt-1 text-[12px] leading-5 text-[#6E7166]">
-                            Saves a new online backup of your sales, inventory, and team accounts while keeping earlier backups. Data on this computer will not be changed.
-                          </p>
-                          {backupPreview.cloudHasData && (
-                            <p className="mt-2 text-[12px] font-medium text-[#9B3B2B]">
-                              Earlier online backups exist and will be kept.
-                            </p>
+                  {!isSupabaseClientConfigured() ? (
+                    <p className="rounded-lg border border-[#E6E0D3] bg-[#F8F5EE] px-3 py-2 text-[12px] text-[#6E7166]">
+                      Cloud account sync is not available in this build yet.
+                    </p>
+                  ) : (
+                    <>
+                      {(!driveIdentity?.email || editingCloudEmail) && (
+                        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                          <label className="flex-1 text-[12px] font-medium text-[#6E7166]">
+                            Account email
+                            <input
+                              type="email"
+                              value={supabaseEmailInput}
+                              onChange={(e) => setSupabaseEmailInput(e.target.value)}
+                              placeholder="owner@store.com"
+                              className="mt-1 w-full rounded-lg border border-[#DDD6C7] bg-white px-3 py-2 text-[13px] text-[#23281E] outline-none focus:border-[#9E825E]"
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            disabled={supabaseBusy !== null || !supabaseEmailInput.trim()}
+                            onClick={handleSaveLocalSupabaseEmail}
+                            className="rounded-lg border border-[#DDD6C7] bg-[#F8F5EE] px-3.5 py-2 text-[12.5px] font-medium text-[#2C3327] hover:bg-[#EFE9DC] disabled:opacity-50 transition-colors"
+                          >
+                            {supabaseBusy === 'email' ? 'Saving…' : 'Save email'}
+                          </button>
+                          {driveIdentity?.email && editingCloudEmail && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingCloudEmail(false);
+                                setSupabaseEmailInput(driveIdentity.email ?? '');
+                              }}
+                              className="rounded-lg border border-[#DDD6C7] bg-white px-3.5 py-2 text-[12.5px] font-medium text-[#6E7166] hover:bg-[#F8F5EE]"
+                            >
+                              Cancel
+                            </button>
                           )}
-                          <div className="mt-3 grid grid-cols-2 gap-2 text-[11.5px] text-[#6E7166] sm:grid-cols-3">
-                            {Object.entries(backupPreview.localCounts).map(([key, count]) => (
-                              <div key={key} className="rounded border border-[#E6E0D3] bg-white px-2.5 py-2">
-                                <span className="block capitalize">{key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)}</span>
-                                <span className="font-semibold text-[#23281E]">This PC {count} · Online {backupPreview.cloudCounts[key] ?? 0}</span>
-                              </div>
-                            ))}
-                          </div>
-                          <div className="mt-3 flex flex-wrap justify-end gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setBackupPreview(null)}
-                              className="rounded-lg border border-[#DDD6C7] px-3 py-2 text-[12px] text-[#2C3327] hover:bg-white"
-                            >Cancel</button>
-                            <button
-                              type="button"
-                              disabled={cloudBusy !== null || !isOnline}
-                              onClick={confirmCloudBackup}
-                              className="rounded-lg bg-[#2C3327] px-3 py-2 text-[12px] font-medium text-white hover:bg-[#3A4333] disabled:opacity-50"
-                            >{cloudBusy === 'push' ? 'Saving…' : 'Confirm and save'}</button>
-                          </div>
                         </div>
                       )}
 
-                      {mergePreview && (
-                        <div className="mt-4 rounded-lg border border-[#D8C8A9] bg-[#F8F5EE] p-4">
-                          <h4 className="text-[13px] font-semibold text-[#23281E]">
-                            Review transfer to {mergePreview.direction === 'to-hosted' ? 'web' : 'this computer'}
-                          </h4>
-                          <p className="mt-1 text-[12px] leading-5 text-[#6E7166]">
-                            Adds new records only without overwriting existing data. If the same record was edited differently in both places, we&apos;ll pause and show you before changing anything. A backup is saved automatically before updating the web store.
-                          </p>
-                          {mergePreview.result.conflictCount > 0 && (
-                            <div className="mt-3 rounded border border-[#E5C9C5] bg-[#FDF7F6] px-3 py-2 text-[12px] text-[#9B3B2B]">
-                              Transfer paused: {mergePreview.result.conflictCount} conflict{mergePreview.result.conflictCount === 1 ? '' : 's'} found. No {mergePreview.direction === 'to-hosted' ? 'web' : 'computer'} data was changed.
-                              <ul className="mt-1 list-disc pl-5">
-                                {mergePreview.result.conflicts.slice(0, 5).map((conflict, index) => (
-                                  <li key={`${conflict.table}-${conflict.id}-${index}`}>
-                                    {conflict.table} · {conflict.reason.replaceAll('-', ' ')}
-                                  </li>
-                                ))}
-                              </ul>
-                              {mergePreview.result.conflictCount > mergePreview.result.conflicts.length && (
-                                <span className="mt-1 block">More conflicts were omitted from this preview.</span>
-                              )}
+                      {!driveIdentity?.email ? (
+                        <p className="text-[12px] text-[#6E7166]">
+                          Add your email address above to connect your cloud account.
+                        </p>
+                      ) : !supabaseSession || supabaseSession.user.email.toLowerCase() !== driveIdentity.email.toLowerCase() ? (
+                        <div className="space-y-3 rounded-lg border border-[#E6E0D3] bg-[#F8F5EE] p-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-[#23281E]">
+                            <span>
+                              Re-log in to your account (<span className="font-semibold">{maskEmail(driveIdentity.email)}</span>) to sync.
+                            </span>
+                            {!editingCloudEmail && (
+                              <button
+                                type="button"
+                                onClick={() => setEditingCloudEmail(true)}
+                                className="text-[12px] font-medium text-[#6E7166] underline hover:text-[#23281E]"
+                              >
+                                Change email
+                              </button>
+                            )}
+                          </div>
+                          <label className="block text-[12px] font-medium text-[#6E7166]">
+                            Password
+                            <input
+                              type="password"
+                              value={supabasePassword}
+                              onChange={(e) => setSupabasePassword(e.target.value)}
+                              placeholder="Re-enter your account password"
+                              className="mt-1 w-full rounded-lg border border-[#DDD6C7] bg-white px-3 py-2 text-[13px] text-[#23281E] outline-none focus:border-[#9E825E]"
+                            />
+                          </label>
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              disabled={supabaseBusy !== null || !isOnline}
+                              onClick={() => void handleSupabaseAuth('signin')}
+                              className="rounded-lg bg-[#2C3327] px-3.5 py-2 text-[12.5px] font-medium text-[#FCFBF8] hover:bg-[#3A4333] disabled:opacity-50"
+                            >
+                              {supabaseBusy === 'auth' ? 'Signing in…' : 'Re-log in'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={supabaseBusy !== null || !isOnline}
+                              onClick={() => void handleSupabaseAuth('signup')}
+                              className="rounded-lg border border-[#9E825E] bg-white px-3.5 py-2 text-[12.5px] font-medium text-[#2C3327] hover:bg-[#FCFBF8] disabled:opacity-50"
+                            >
+                              Create cloud account
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#6E7166]">
+                            <span>
+                              Connected as <strong className="text-[#23281E]">{supabaseSession.user.email}</strong>
+                            </span>
+                            <span>
+                              Last synced:{' '}
+                              <strong className="text-[#23281E]">
+                                {supabaseRemoteSync?.syncedAt
+                                  ? new Date(supabaseRemoteSync.syncedAt).toLocaleString()
+                                  : 'Not synced yet'}
+                              </strong>
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap gap-2.5">
+                            <button
+                              type="button"
+                              disabled={supabaseBusy !== null || !isOnline}
+                              onClick={() => void handleSupabasePush()}
+                              className="inline-flex items-center gap-2 rounded-lg bg-[#2C3327] px-3.5 py-2 text-[12.5px] font-medium text-[#FCFBF8] hover:bg-[#3A4333] disabled:opacity-50 transition-colors"
+                            >
+                              <CloudUpload className="h-3.5 w-3.5" />
+                              <span>{supabaseBusy === 'push' ? 'Saving…' : 'Save to cloud'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={supabaseBusy !== null || !isOnline}
+                              onClick={() => void handleSupabasePullPreview()}
+                              className="inline-flex items-center gap-2 rounded-lg border border-[#9E825E] bg-white px-3.5 py-2 text-[12.5px] font-medium text-[#2C3327] hover:bg-[#F8F5EE] disabled:opacity-50 transition-colors"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                              <span>{supabaseBusy === 'pull' ? 'Checking…' : 'Restore from cloud'}</span>
+                            </button>
+                          </div>
+
+                          {supabasePullPreview && (
+                            <div className="rounded-lg border border-[#D8C8A9] bg-[#F8F5EE] p-4 space-y-2.5">
+                              <div className="text-[13px] font-semibold text-[#23281E]">
+                                Confirm restore from cloud ({new Date(supabasePullPreview.syncedAt).toLocaleString()})
+                              </div>
+                              <p className="text-[12px] text-[#6E7166]">
+                                Adds new records from your saved cloud copy without removing existing data on this computer.
+                                {supabasePullPreview.result.conflicts.length > 0
+                                  ? ` ${supabasePullPreview.result.conflicts.length} conflicting records found.`
+                                  : ''}
+                              </p>
+                              <div className="flex flex-wrap gap-2">
+                                <button
+                                  type="button"
+                                  disabled={supabaseBusy !== null || supabasePullPreview.result.conflicts.length > 0}
+                                  onClick={() => void handleConfirmSupabasePull()}
+                                  className="rounded-lg bg-[#2C3327] px-3.5 py-2 text-[12px] font-medium text-[#FCFBF8] hover:bg-[#3A4333] disabled:opacity-50"
+                                >
+                                  Confirm restore
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setSupabasePullPreview(null)}
+                                  className="rounded-lg border border-[#DDD6C7] bg-white px-3.5 py-2 text-[12px] font-medium text-[#2C3327]"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
                             </div>
                           )}
-                          <div className="mt-3 grid grid-cols-2 gap-2 text-[11.5px] text-[#6E7166] sm:grid-cols-3">
-                            {Object.entries(mergePreview.result.incomingCounts).map(([key, count]) => (
-                              <div key={key} className="rounded border border-[#E6E0D3] bg-white px-2.5 py-2">
-                                <span className="block capitalize">{key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)}</span>
-                                <span className="font-semibold text-[#23281E]">
-                                  Add {mergePreview.result.addedCounts[key] ?? 0} · Keep {mergePreview.result.existingCounts[key] ?? 0} · Same {mergePreview.result.identicalCounts[key] ?? 0}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                          <div className="mt-3 flex flex-wrap justify-end gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setMergePreview(null)}
-                              className="rounded-lg border border-[#DDD6C7] px-3 py-2 text-[12px] text-[#2C3327] hover:bg-white"
-                            >Cancel</button>
-                            <button
-                              type="button"
-                              disabled={cloudBusy !== null || !isOnline || !mergePreview.result.canMerge}
-                              onClick={confirmHostedMerge}
-                              className="rounded-lg bg-[#2C3327] px-3 py-2 text-[12px] font-medium text-white hover:bg-[#3A4333] disabled:opacity-50"
-                            >{cloudBusy === 'merge' ? 'Syncing…' : `Sync to ${mergePreview.direction === 'to-hosted' ? 'web' : 'this computer'}`}</button>
-                          </div>
                         </div>
                       )}
 
-                      {cloudNotice && (
+                      {supabaseNotice && (
                         <div
-                          className={`mt-3 rounded-lg border px-3 py-2 text-[12.5px] ${cloudNotice.type === 'success'
+                          className={`rounded-lg border px-3 py-2 text-[12.5px] ${
+                            supabaseNotice.type === 'success'
                               ? 'border-[#C6DEC8] bg-[#EEF6EF] text-[#2E5A36]'
                               : 'border-[#E5C9C5] bg-[#FDF7F6] text-[#9B3B2B]'
-                            }`}
+                          }`}
                         >
-                          {cloudNotice.message}
+                          {supabaseNotice.message}
                         </div>
                       )}
-                    </div>
+                    </>
                   )}
                 </section>
               )}

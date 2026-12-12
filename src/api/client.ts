@@ -36,7 +36,13 @@ export interface LocalAccountStatus {
   legacyBackupAvailable?: boolean;
   isLocalAdmin?: boolean;
 }
-export interface LocalAccountIdentity { accountId: string; workspaceId: string; name: string }
+export interface LocalAccountIdentity {
+  accountId: string;
+  workspaceId: string;
+  name: string;
+  username?: string;
+  email?: string | null;
+}
 const isDesktopRuntime = typeof window !== 'undefined' && window.tallyLedger?.platform === 'desktop';
 export const isWebRuntime = !isDesktopRuntime;
 
@@ -413,6 +419,12 @@ export const api = {
   deleteUser: (id: string) =>
     request<void>(`/api/users/${id}`, {
       method: 'DELETE',
+    }),
+
+  updateLocalAccountEmail: (email: string) =>
+    request<{ email: string }>('/api/users/local/email', {
+      method: 'PATCH',
+      body: JSON.stringify({ email }),
     }),
 
   // Manual desktop SQLite snapshot transfer to the hosted backup service.

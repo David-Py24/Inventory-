@@ -1,6 +1,6 @@
 {
-  "name": "TallyLedger",
-  "description": "Financial command center with interactive overview dashboard, inventory ledger, reports, and accounts management.",
+  "name": "ADB Hub",
+  "description": "Dashboard for your Store needs",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

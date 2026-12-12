@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Cloud, Eye, EyeOff, HardDrive, Mail, ShieldCheck, UserPlus } from 'lucide-react';
+import { Cloud, Eye, EyeOff, HardDrive, Mail, Moon, ShieldCheck, Sun, UserPlus } from 'lucide-react';
 import { UserRole } from '../types';
 import { isWebRuntime, type AuthMode } from '../api/client';
+import { BrandLogo } from '../components/BrandLogo';
+import './AuthPage.css';
 
 interface AuthPageProps {
   storeName: string;
@@ -50,6 +52,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   onSignUp,
 }) => {
   const [mode, setMode] = useState<'login' | 'signup'>('login');
+  const [formTheme, setFormTheme] = useState<'dark' | 'light'>('dark');
   const [authMode, setAuthMode] = useState<AuthMode>(isWebRuntime ? 'online' : initialAuthMode);
   const [syncFromCloud, setSyncFromCloud] = useState(false);
   const [name, setName] = useState('');
@@ -169,94 +172,123 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[#1F221B] text-[#F5F2EB] flex flex-col justify-between selection:bg-[#B89260]/30 selection:text-[#F5F2EB]">
-      {/* Top Minimal Header */}
-      <header className="flex items-center justify-between px-6 py-5 sm:px-10 sm:py-6">
-        <div className="flex items-center gap-2.5 text-[#A5A89C]">
-          <div className="flex h-7 w-7 items-center justify-center border border-[#3B4034] bg-[#262A21] text-[#B89260]">
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.6"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="h-4 w-4"
-              aria-hidden="true"
-            >
-              <path d="M3 10.5L12 3l9 7.5" />
-              <path d="M5.5 9.5V20h13V9.5" />
-              <path d="M10 20v-5.5h4V20" />
-            </svg>
+    <div className="min-h-screen w-full bg-[#161813] text-[#F5F2EB] grid grid-cols-1 md:grid-cols-2 lg:grid-cols-[3fr_2fr] selection:bg-[#B89260]/30 selection:text-[#F5F2EB]">
+      {/* Left Column — Full-height Title & App Logo */}
+      <section className="flex flex-col justify-between bg-[#1F221B] border-b border-[#2D3227] md:border-b-0 md:border-r px-8 py-8 sm:px-14 sm:py-12 lg:px-20 lg:py-16">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 text-[#A5A89C]">
+            <BrandLogo size="lg" surface="dark" />
+            <div>
+              <div className="text-[10.5px] font-medium tracking-[0.2em] uppercase text-[#7E8276]">
+                {workspaceSubtitle}
+              </div>
+              <span className="font-serif text-[20px] font-semibold tracking-tight text-[#F5F2EB]">
+                {storeName}
+              </span>
+            </div>
           </div>
-          <span className="font-serif text-[16px] font-medium tracking-tight text-[#D7D4CA]">
-            {storeName}
-          </span>
+
+          {canOfferSignup && !isLocalFirstRun && (
+            <button
+              type="button"
+              onClick={() => switchMode(mode === 'login' ? 'signup' : 'login')}
+              className="md:hidden rounded-full border border-[#B89260]/60 px-4 py-1.5 text-[10.5px] font-medium tracking-[0.16em] uppercase text-[#E6E2D8] hover:border-[#B89260] hover:bg-[#B89260]/15 transition-colors"
+            >
+              {mode === 'login' ? 'Sign Up' : 'Log In'}
+            </button>
+          )}
         </div>
 
-        {canOfferSignup && !isLocalFirstRun && <button
-          type="button"
-          onClick={() => switchMode(mode === 'login' ? 'signup' : 'login')}
-          className="rounded-full border border-[#B89260]/60 px-4 py-1.5 text-[10.5px] font-medium tracking-[0.16em] uppercase text-[#E6E2D8] hover:border-[#B89260] hover:bg-[#B89260]/15 transition-colors"
-        >
-          {mode === 'login' ? 'Sign Up' : 'Log In'}
-        </button>}
-      </header>
+        <div className="my-10 md:my-auto max-w-[440px]">
+          <div className="text-[10.5px] font-medium tracking-[0.2em] uppercase text-[#7E8276]">
+            {workspaceSubtitle}
+          </div>
+          <h1 className="mt-3 font-serif text-[36px] sm:text-[44px] font-semibold tracking-tight text-[#F5F2EB] leading-[1.08]">
+            {storeName}
+          </h1>
+          <p className="mt-4 text-[14px] leading-[1.7] text-[#9A9E92]">
+            Access your financial ledger, live inventory tables, performance reports, and
+            team administration from a single unified workspace.
+          </p>
 
-      {/* Centered Two-Column Split Modal Panel */}
-      <main className="flex flex-1 items-center justify-center px-4 py-6 sm:px-8">
-        <div className="w-full max-w-[880px] border border-[#2D3227] bg-[#161813] px-7 py-10 sm:px-14 sm:py-14 shadow-[0_28px_72px_rgba(0,0,0,0.45)]">
-          <div className="grid grid-cols-1 gap-10 md:grid-cols-2 md:gap-14 items-start md:items-center">
-            {/* Left Column — Editorial Brand & Mode Anchor */}
-            <div className="flex flex-col justify-between">
-              <div>
-                <div className="text-[10.5px] font-medium tracking-[0.2em] uppercase text-[#7E8276]">
-                  {workspaceSubtitle}
-                </div>
-                <h1 className="mt-3 font-serif text-[30px] sm:text-[34px] font-semibold tracking-tight text-[#F5F2EB] leading-[1.12]">
-                  {storeName}
-                </h1>
-                <p className="mt-4 max-w-[320px] text-[13px] leading-[1.65] text-[#9A9E92]">
-                  Access your financial ledger, live inventory tables, performance reports, and
-                  team administration from a single unified workspace.
-                </p>
-              </div>
+          {/* Dual Square Icon Controls */}
+          <div className="mt-8 flex items-center gap-3">
+            {!isLocalFirstRun && (
+              <button
+                type="button"
+                onClick={() => switchMode('login')}
+                title="Switch to Log In"
+                aria-label="Log In mode"
+                className={`flex h-10 w-10 items-center justify-center border transition-colors ${
+                  mode === 'login'
+                    ? 'border-[#B89260] bg-[#B89260]/15 text-[#F5F2EB]'
+                    : 'border-[#32372C] bg-[#1D2019] text-[#8E9285] hover:border-[#525949] hover:text-[#D7D4CA]'
+                }`}
+              >
+                <ShieldCheck className="h-4 w-4" />
+              </button>
+            )}
 
-              {/* Dual Square Icon Controls matching reference layout */}
-              <div className="mt-8 flex items-center gap-3">
-                {!isLocalFirstRun && <button
-                  type="button"
-                  onClick={() => switchMode('login')}
-                  title="Switch to Log In"
-                  aria-label="Log In mode"
-                  className={`flex h-10 w-10 items-center justify-center border transition-colors ${
-                    mode === 'login'
-                      ? 'border-[#B89260] bg-[#B89260]/15 text-[#F5F2EB]'
-                      : 'border-[#32372C] bg-[#1D2019] text-[#8E9285] hover:border-[#525949] hover:text-[#D7D4CA]'
-                  }`}
-                >
-                  <ShieldCheck className="h-4 w-4" />
-                </button>}
+            {canOfferSignup && !isLocalFirstRun && (
+              <button
+                type="button"
+                onClick={() => switchMode('signup')}
+                title="Switch to Sign Up"
+                aria-label="Sign Up mode"
+                className={`flex h-10 w-10 items-center justify-center border transition-colors ${
+                  mode === 'signup'
+                    ? 'border-[#B89260] bg-[#B89260]/15 text-[#F5F2EB]'
+                    : 'border-[#32372C] bg-[#1D2019] text-[#8E9285] hover:border-[#525949] hover:text-[#D7D4CA]'
+                }`}
+              >
+                <UserPlus className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        </div>
 
-                {canOfferSignup && !isLocalFirstRun && <button
-                  type="button"
-                  onClick={() => switchMode('signup')}
-                  title="Switch to Sign Up"
-                  aria-label="Sign Up mode"
-                  className={`flex h-10 w-10 items-center justify-center border transition-colors ${
-                    mode === 'signup'
-                      ? 'border-[#B89260] bg-[#B89260]/15 text-[#F5F2EB]'
-                      : 'border-[#32372C] bg-[#1D2019] text-[#8E9285] hover:border-[#525949] hover:text-[#D7D4CA]'
-                  }`}
-                >
-                  <UserPlus className="h-4 w-4" />
-                </button>}
+        <div className="flex flex-wrap items-center gap-5 text-[10px] tracking-[0.16em] uppercase text-[#6D7265]">
+          <span>Account Access</span>
+          <span>{isWebRuntime ? 'Web Workspace' : 'Local Workspace'}</span>
+          {onOpenLanding && (
+            <button
+              type="button"
+              onClick={onOpenLanding}
+              className="text-[#C6A270] hover:text-[#F5F2EB] transition-colors tracking-[0.16em] uppercase"
+            >
+              Overview &amp; Docs ↗
+            </button>
+          )}
+        </div>
+      </section>
 
-              </div>
-            </div>
+      {/* Right Column — Full-height Sign-in / Sign-up Form */}
+      <main className="auth-form-panel flex flex-col justify-between bg-[#161813] px-5 py-8 sm:px-8 sm:py-12 lg:px-10 lg:py-16" data-theme={formTheme}>
+        <div className="flex items-center justify-between gap-3 md:justify-end">
+          <button
+            type="button"
+            onClick={() => setFormTheme((current) => current === 'dark' ? 'light' : 'dark')}
+            aria-label={`Switch form to ${formTheme === 'dark' ? 'light' : 'dark'} theme`}
+            aria-pressed={formTheme === 'light'}
+            className="inline-flex items-center gap-2 rounded-full border border-[#B89260]/60 px-3 py-1.5 text-[10.5px] font-medium tracking-[0.12em] uppercase text-[#E6E2D8] hover:border-[#B89260] hover:bg-[#B89260]/15 transition-colors"
+          >
+            {formTheme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+            {formTheme === 'dark' ? 'Light' : 'Dark'}
+          </button>
+          {canOfferSignup && !isLocalFirstRun && (
+            <button
+              type="button"
+              onClick={() => switchMode(mode === 'login' ? 'signup' : 'login')}
+              className="rounded-full border border-[#B89260]/60 px-4 py-1.5 text-[10.5px] font-medium tracking-[0.16em] uppercase text-[#E6E2D8] hover:border-[#B89260] hover:bg-[#B89260]/15 transition-colors"
+            >
+              {mode === 'login' ? 'Sign Up' : 'Log In'}
+            </button>
+          )}
+        </div>
 
-            {/* Right Column — Minimalist Underline Form */}
-            <div>
+        <div className="w-full max-w-[440px] mx-auto my-auto py-4">
+          {/* Right Column Form Content */}
+          <div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10.5px] font-medium tracking-[0.18em] uppercase text-[#7E8276]">
                   {isLocalFirstRun
@@ -269,15 +301,15 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
               {/* Electron desktop can work offline; browser sessions use the online service. */}
               <div className="mt-4">
-                {isWebRuntime ? (
+                {localAccountsEnabled ? (
+                  <div className="border border-[#2D3227] bg-[#1D2019] px-3 py-2 text-[11px] text-[#B8B6AC]">
+                    <span className="inline-flex items-center gap-2"><HardDrive className="h-3 w-3" /> Private local workspace · Offline</span>
+                  </div>
+                ) : isWebRuntime ? (
                   <div className="border border-[#2D3227] bg-[#1D2019] px-3 py-2 text-[11px] text-[#B8B6AC]">
                     <span className="inline-flex items-center gap-2">
                       <Cloud className="h-3 w-3" /> Web workspace · Online
                     </span>
-                  </div>
-                ) : localAccountsEnabled ? (
-                  <div className="border border-[#2D3227] bg-[#1D2019] px-3 py-2 text-[11px] text-[#B8B6AC]">
-                    <span className="inline-flex items-center gap-2"><HardDrive className="h-3 w-3" /> Private local workspace · Offline</span>
                   </div>
                 ) : (
                 <div
@@ -568,31 +600,15 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               {localAccountsEnabled && authMode === 'offline' && mode === 'login' && !localSetupRequired && !recoveringLocalPassword && (
                 <button type="button" onClick={() => { setRecoveringLocalPassword(true); setError(null); }} className="mt-4 text-[11.5px] text-[#8E9285] underline hover:text-[#E6E2D8]">Forgot local password? Use recovery key</button>
               )}
-            </div>
           </div>
         </div>
-      </main>
 
-      {/* Bottom Minimal Footer */}
-      <footer className="flex flex-wrap items-center justify-between gap-3 px-6 py-5 sm:px-10 sm:py-6 text-[10px] tracking-[0.16em] uppercase text-[#6D7265]">
-        <div className="flex flex-wrap items-center gap-5">
-          <span>{storeName}</span>
-          <span>Account Access</span>
-                  <span>{isWebRuntime ? 'Web Workspace' : 'Local Workspace'}</span>
-          {onOpenLanding && (
-            <button
-              type="button"
-              onClick={onOpenLanding}
-              className="text-[#C6A270] hover:text-[#F5F2EB] transition-colors tracking-[0.16em] uppercase"
-            >
-              Overview &amp; Docs ↗
-            </button>
-          )}
+        <div className="flex items-center justify-end">
+          <span className="font-serif text-[13px] tracking-normal text-[#7E8276]">
+            {storeName}.
+          </span>
         </div>
-        <span className="font-serif text-[13px] tracking-normal normal-case text-[#7E8276]">
-          {storeName}.
-        </span>
-      </footer>
+      </main>
     </div>
   );
 };
